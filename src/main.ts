@@ -4,10 +4,11 @@ import { generateTerrain, terrainFromImage } from './terrain';
 
 const MAX_SAMPLES = 256;
 const TRANSITION_MS = 4000;
-const TERRAIN_SEED = 7;
+const FIRST_TERRAIN_SEED = 6;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
+const newMountains = document.querySelector<HTMLButtonElement>('#new-mountains')!;
 const heightmapInput = document.querySelector<HTMLInputElement>('#heightmap')!;
 const buttons = document.querySelectorAll<HTMLButtonElement>('#moods button');
 
@@ -83,7 +84,15 @@ async function start() {
   markPressed(first);
   setMood(MOODS[first]);
 
-  renderer.setTerrain(generateTerrain(TERRAIN_SEED));
+  const growMountains = (seed: number) => {
+    renderer.setTerrain(generateTerrain(seed));
+    notice = `, mountains no. ${seed}`;
+  };
+  growMountains(FIRST_TERRAIN_SEED);
+  newMountains.addEventListener('click', () => {
+    growMountains(Math.floor(Math.random() * 10000));
+    restart();
+  });
   heightmapInput.addEventListener('change', async () => {
     const file = heightmapInput.files?.[0];
     heightmapInput.value = ''; // so the same file can be picked again
