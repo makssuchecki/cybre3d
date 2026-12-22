@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CYBRE3D</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view" role="img" aria-label="Raytraced chrome sphere, glass cube and red ball on a checkerboard in the sea, with mountains behind"></canvas>
+    <div id="controls">
+      <label id="import">
+        Import heightmap
+        <input id="heightmap" type="file" accept="image/png,image/*" />
+      </label>
+      <div id="moods" role="group" aria-label="Mood">
+        <button type="button" data-mood="day">Day</button>
+        <button type="button" data-mood="sunset">Sunset</button>
+        <button type="button" data-mood="night">Night</button>
+        <button type="button" data-mood="fog">Fog</button>
+      </div>
+    </div>
+    <p id="status">Starting…</p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

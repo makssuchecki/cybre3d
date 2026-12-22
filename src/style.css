@@ -21,3 +21,59 @@ body {
   color: #fff;
   font: 12px/1.4 ui-monospace, Consolas, monospace;
 }
+
+#controls {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#moods {
+  display: flex;
+  gap: 1px;
+}
+
+#controls button,
+#import {
+  padding: 8px 12px;
+  border: 0;
+  background: #000;
+  color: #fff;
+  font: 12px/1.4 ui-monospace, Consolas, monospace;
+  cursor: pointer;
+}
+
+#controls button:hover,
+#import:hover {
+  background: #333;
+}
+
+#controls button[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+
+#controls button:focus-visible,
+#import:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* Hidden from view but not from the keyboard or screen readers. */
+#heightmap {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+@media (max-width: 600px) {
+  #status {
+    top: 12px;
+    bottom: auto;
+  }
+}

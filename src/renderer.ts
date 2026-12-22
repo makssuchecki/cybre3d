@@ -1,5 +1,7 @@
+import { MOOD_BYTES, packMood, type Mood } from './moods';
 import presentCode from './shaders/present.wgsl?raw';
 import traceCode from './shaders/trace.wgsl?raw';
+import { buildMaxPyramid, TERRAIN_CELLS, TERRAIN_POINTS } from './terrain';
 
 const WORKGROUP_SIZE = 8; // matches @workgroup_size in trace.wgsl
 const BYTES_PER_PIXEL = 16; // one vec4f
@@ -9,6 +11,10 @@ export interface Renderer {
   readonly samples: number;
   /** Changes the image size and starts again from the first sample. */
   resize(width: number, height: number): void;
+  /** Changes the light, sky and fog, and starts again from the first sample. */
+  setMood(mood: Mood): void;
+  /** Replaces the terrain with TERRAIN_POINTS x TERRAIN_POINTS heights, and starts again from the first sample. */
+  setTerrain(heights: Float32Array<ArrayBuffer>): void;
   /** Adds one sample to every pixel and shows the result. */
   renderSample(): void;
 }
@@ -49,6 +55,29 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
+  const moodBuffer = device.createBuffer({
+    label: 'mood',
+    size: MOOD_BYTES,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+
+  const terrainUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
+  const heightTexture = device.createTexture({
+    label: 'terrain heights',
+    size: [TERRAIN_POINTS, TERRAIN_POINTS],
+    format: 'r32float',
+    usage: terrainUsage,
+  });
+  const maxHeightTexture = device.createTexture({
+    label: 'terrain max heights',
+    size: [TERRAIN_CELLS, TERRAIN_CELLS],
+    mipLevelCount: Math.log2(TERRAIN_CELLS) + 1,
+    format: 'r32float',
+    usage: terrainUsage,
+  });
+  const writeLevel = (texture: GPUTexture, mipLevel: number, size: number, data: Float32Array<ArrayBuffer>) =>
+    device.queue.writeTexture({ texture, mipLevel }, data, { bytesPerRow: size * 4 }, [size, size]);
+
   const { maxTextureDimension2D, maxStorageBufferBindingSize, maxBufferSize } = device.limits;
   const maxPixels = Math.min(maxStorageBufferBindingSize, maxBufferSize) / BYTES_PER_PIXEL;
 
@@ -84,9 +113,30 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
       ];
       target = {
         accum,
-        trace: device.createBindGroup({ layout: tracePipeline.getBindGroupLayout(0), entries }),
+        trace: device.createBindGroup({
+          layout: tracePipeline.getBindGroupLayout(0),
+          entries: [
+            ...entries,
+            { binding: 2, resource: { buffer: moodBuffer } },
+            { binding: 3, resource: heightTexture.createView() },
+            { binding: 4, resource: maxHeightTexture.createView() },
+          ],
+        }),
         present: device.createBindGroup({ layout: presentPipeline.getBindGroupLayout(0), entries }),
       };
+      samples = 0;
+    },
+
+    setMood(mood) {
+      device.queue.writeBuffer(moodBuffer, 0, packMood(mood));
+      samples = 0;
+    },
+
+    setTerrain(heights) {
+      writeLevel(heightTexture, 0, TERRAIN_POINTS, heights);
+      buildMaxPyramid(heights).forEach((data, level) => {
+        writeLevel(maxHeightTexture, level, TERRAIN_CELLS >> level, data);
+      });
       samples = 0;
     },
 

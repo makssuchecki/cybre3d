@@ -6,7 +6,7 @@
 
 CYBRE3D is a small open-source 3D program that makes pictures the way they looked in the 1990s. It keeps the look of early consumer raytracers and pairs it with a modern interface. Nothing to install, no mesh modelling to learn, no prompt to write: you place the objects, pick the sky and press render.
 
-> **Status: week 0 of 8.** There is no code or demo yet. The first milestone is a sphere with a hard shadow, rendered progressively.
+> **Status: week 3 of 8.** The raytracer renders a chrome sphere and a glass cube on a checkerboard in open water, in four moods: day, sunset, night and fog. There is no online demo or scene editor yet. Next up: fractal terrain.
 
 ## The look
 
@@ -17,8 +17,6 @@ The look came from technical limits, so CYBRE3D rebuilds the limits instead of p
 - Fractal terrain from heightmaps
 - Infinite ground and water planes
 - Gradient skies, sun and moon, distance fog and haze
-
-The visual target is written down in the [moodboard](docs/moodboard.md).
 
 ## What the first version will do
 
@@ -41,7 +39,7 @@ Good ideas that don't fit go to [LATER.md](LATER.md).
 
 | Week | Goal | Done when |
 |---|---|---|
-| 0 | Foundations | License, names and moodboard are settled |
+| 0 | Foundations | License and names are settled |
 | 1 | Renderer spike | A sphere on a plane with a hard shadow renders progressively |
 | 2 | Full Whitted | A chrome sphere sits on a checkerboard |
 | 3 | Sky Lab | One scene works in four moods: day, sunset, night, fog |
@@ -51,7 +49,18 @@ Good ideas that don't fit go to [LATER.md](LATER.md).
 | 7 | Export and polish | Preset, edit and PNG work end to end |
 | 8 | Launch | v0.1.0 is live |
 
-The planned stack is TypeScript and WebGPU, with the raytracer in WGSL compute shaders. The week 1 spike confirms or rejects it.
+The stack is TypeScript and WebGPU, with the raytracer in WGSL compute shaders. It runs in Chrome; Safari 26 is not tested yet.
+
+## Run it locally
+
+You need Node.js 22.12 or newer and a browser with WebGPU, such as a current Chrome.
+
+```sh
+npm install
+npm run dev
+```
+
+Then open the address it prints, usually http://localhost:5173.
 
 ## License
 
