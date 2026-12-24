@@ -1,4 +1,5 @@
 import { MOOD_BYTES, packMood, type Mood } from './moods';
+import { packScene, SCENE_BYTES, type CameraView, type SceneObject } from './scene';
 import presentCode from './shaders/present.wgsl?raw';
 import traceCode from './shaders/trace.wgsl?raw';
 import { buildMaxPyramid, TERRAIN_CELLS, TERRAIN_POINTS } from './terrain';
@@ -11,6 +12,8 @@ export interface Renderer {
   readonly samples: number;
   /** Changes the image size and starts again from the first sample. */
   resize(width: number, height: number): void;
+  /** Changes the camera and the objects, and starts again from the first sample. */
+  setScene(view: CameraView, objects: readonly SceneObject[]): void;
   /** Changes the light, sky and fog, and starts again from the first sample. */
   setMood(mood: Mood): void;
   /** Replaces the terrain with TERRAIN_POINTS x TERRAIN_POINTS heights, and starts again from the first sample. */
@@ -61,6 +64,11 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
+  const sceneBuffer = device.createBuffer({
+    label: 'scene',
+    size: SCENE_BYTES,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
   const terrainUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
   const heightTexture = device.createTexture({
     label: 'terrain heights',
@@ -120,10 +128,16 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
             { binding: 2, resource: { buffer: moodBuffer } },
             { binding: 3, resource: heightTexture.createView() },
             { binding: 4, resource: maxHeightTexture.createView() },
+            { binding: 5, resource: { buffer: sceneBuffer } },
           ],
         }),
         present: device.createBindGroup({ layout: presentPipeline.getBindGroupLayout(0), entries }),
       };
+      samples = 0;
+    },
+
+    setScene(view, objects) {
+      device.queue.writeBuffer(sceneBuffer, 0, packScene(view, objects));
       samples = 0;
     },
 

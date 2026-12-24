@@ -1,4 +1,4 @@
-type Vec3 = readonly [number, number, number];
+import type { Vec3 } from './scene';
 
 /** Everything about the light, the sky and the air. Colours are display values, 0 to 1. */
 export interface Mood {

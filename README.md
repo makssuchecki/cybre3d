@@ -6,7 +6,7 @@
 
 CYBRE3D is a small open-source 3D program that makes pictures the way they looked in the 1990s. It keeps the look of early consumer raytracers and pairs it with a modern interface. Nothing to install, no mesh modelling to learn, no prompt to write: you place the objects, pick the sky and press render.
 
-> **Status: week 3 of 8.** The raytracer renders a chrome sphere and a glass cube on a checkerboard in open water, in four moods: day, sunset, night and fog. There is no online demo or scene editor yet. Next up: fractal terrain.
+> **Status: week 5 of 8.** You can build a small scene right in the picture: drag in spheres and cubes, move them, drag the sun, fly around and grow new fractal mountains. It has controls for phones too. There is no online demo yet. Next up: materials and presets.
 
 ## The look
 

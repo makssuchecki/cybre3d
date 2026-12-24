@@ -3,6 +3,10 @@ export const TERRAIN_CELLS = 1024;
 /** Heights sit on the corners of the cells. */
 export const TERRAIN_POINTS = TERRAIN_CELLS + 1;
 
+/** Where the map lies in the world, the same as in trace.wgsl. */
+const TERRAIN_CORNER = { x: -40, z: -92 };
+const TERRAIN_SIZE = 80;
+
 /** The edges of the map sink to this height, below the water, so the terrain has no visible border. */
 const SEA_FLOOR = -1;
 const PEAK_HEIGHT = 15;
@@ -173,4 +177,12 @@ export function buildMaxPyramid(heights: Float32Array): Float32Array<ArrayBuffer
     size = half;
   }
   return pyramid;
+}
+
+/** Height of the terrain below a point of the world, or -Infinity outside the map. */
+export function terrainHeight(heights: Float32Array, x: number, z: number): number {
+  const column = Math.round(((x - TERRAIN_CORNER.x) / TERRAIN_SIZE) * TERRAIN_CELLS);
+  const row = Math.round(((z - TERRAIN_CORNER.z) / TERRAIN_SIZE) * TERRAIN_CELLS);
+  if (column < 0 || row < 0 || column > TERRAIN_CELLS || row > TERRAIN_CELLS) return -Infinity;
+  return heights[row * TERRAIN_POINTS + column]!;
 }

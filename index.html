@@ -2,27 +2,67 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>CYBRE3D</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <canvas id="view" role="img" aria-label="Raytraced chrome sphere, glass cube and red ball on a checkerboard in the sea, with mountains behind"></canvas>
-    <div id="controls">
-      <button id="new-mountains" type="button">New mountains</button>
-      <label id="import">
-        Import heightmap
-        <input id="heightmap" type="file" accept="image/png,image/*" />
-      </label>
-      <div id="moods" role="group" aria-label="Mood">
-        <button type="button" data-mood="day">Day</button>
-        <button type="button" data-mood="sunset">Sunset</button>
-        <button type="button" data-mood="night">Night</button>
-        <button type="button" data-mood="fog">Fog</button>
+    <canvas id="view" role="img" aria-label="Your scene, rendered live"></canvas>
+
+    <svg id="selection" hidden aria-hidden="true">
+      <circle class="outline shade" />
+      <circle class="outline" />
+      <line class="stem" />
+      <g class="lift">
+        <title>Drag to raise or lower</title>
+        <circle class="reach" r="24" />
+        <circle r="13" />
+      </g>
+    </svg>
+
+    <div id="object-menu" class="gel" role="group" aria-label="Selected object" hidden>
+      <div class="materials"></div>
+      <div class="actions">
+        <button id="smaller" class="knob" type="button" aria-label="Smaller" title="Smaller">−</button>
+        <button id="larger" class="knob" type="button" aria-label="Larger" title="Larger">+</button>
+        <button id="remove" class="knob" type="button" aria-label="Remove" title="Remove">×</button>
       </div>
     </div>
-    <p id="status">Starting…</p>
+
+    <header id="plate" class="gel">
+      <h1>CYBRE3D</h1>
+      <p id="message" role="status">Starting…</p>
+      <button id="reset-view" type="button" hidden>Reset view</button>
+    </header>
+
+    <div id="console">
+      <div id="display" class="gel pod">
+        <div class="lcd">
+          <span id="progress-text">0%</span>
+          <progress id="progress" max="100" value="0" aria-label="Rendering"></progress>
+        </div>
+      </div>
+      <div id="deck" class="gel">
+        <div id="objects" class="wells" role="group" aria-label="Objects"></div>
+        <div id="moods" class="wells" role="group" aria-label="Sky">
+          <button class="lens" type="button" data-mood="day"><span>Day</span></button>
+          <button class="lens" type="button" data-mood="sunset"><span>Sunset</span></button>
+          <button class="lens" type="button" data-mood="night"><span>Night</span></button>
+          <button class="lens" type="button" data-mood="fog"><span>Fog</span></button>
+        </div>
+      </div>
+      <div id="land" class="gel pod" role="group" aria-label="Mountains">
+        <button id="new-mountains" type="button">
+          <svg viewBox="0 0 60 34" aria-hidden="true"><path d="M2 32 18 10l7 9L38 2l20 30z" /></svg>
+          New mountains
+        </button>
+        <label id="import">
+          From picture
+          <input id="heightmap" type="file" accept="image/png,image/*" />
+        </label>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

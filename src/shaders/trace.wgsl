@@ -34,10 +34,22 @@ struct Material {
   kind: u32,
 }
 
-struct Sphere {
+// Packed by scene.ts.
+struct SceneObject {
   center: vec3f,
-  radius: f32,
+  size: f32, // radius of a sphere, half the edge of a cube
+  turn: vec2f, // cosine and sine of the angle around the vertical axis
+  shape: u32,
   material: u32,
+}
+
+struct Scene {
+  cameraPos: vec3f,
+  objectCount: u32,
+  right: vec3f,
+  up: vec3f,
+  forward: vec3f,
+  objects: array<SceneObject, 16>,
 }
 
 // Stands upright, turned around the vertical axis.
@@ -69,6 +81,7 @@ struct Ray {
 @group(0) @binding(3) var heights: texture_2d<f32>;
 // The highest point of each cell. Every mip level covers twice the area.
 @group(0) @binding(4) var maxHeights: texture_2d<f32>;
+@group(0) @binding(5) var<uniform> scene: Scene;
 
 const NO_HIT = -1.0;
 const EPSILON = 1e-3;
@@ -79,10 +92,6 @@ const MAX_DEPTH = 8u;
 const MIN_WEIGHT = 0.01;
 // At most one ray waits per level of depth, so the stack cannot overflow.
 const STACK_SIZE = MAX_DEPTH;
-
-const CAMERA_POS = vec3f(0.3, 2.0, 8.2);
-const CAMERA_TARGET = vec3f(0.3, 1.25, 0.0);
-const TAN_HALF_FOV = 0.4;
 
 const SHININESS = 120.0;
 const GLASS_IOR = 1.5;
@@ -107,21 +116,13 @@ const MATERIALS = array(
 const CHECKER_LIGHT = vec3f(1.0, 1.0, 1.0);
 const CHECKER_DARK = vec3f(0.05, 0.03, 0.10);
 
-const SPHERE_COUNT = 2u;
-const SPHERES = array(
-  Sphere(vec3f(-0.75, 1.0, 0.0), 1.0, 1u),
-  Sphere(vec3f(0.45, 0.35, 2.1), 0.35, 3u),
-);
-const BOX_COUNT = 2u;
-const BOXES = array(
-  // Hangs just above the floor, so the two surfaces never coincide.
-  Box(vec3f(1.65, 0.66, 0.35), vec3f(0.65), vec2f(0.848, 0.530), 2u),
-  // The checkerboard: a slab that stands in the water, with its top at y = 0.
-  Box(vec3f(0.0, -0.5, 0.0), vec3f(3.0, 0.5, 3.0), vec2f(1.0, 0.0), 4u),
-);
+const SPHERE = 0u; // the other shape is a cube
+
+// The checkerboard: a slab that stands in the water, with its top at y = 0.
+const FLOOR = Box(vec3f(0.0, -0.5, 0.0), vec3f(3.0, 0.5, 3.0), vec2f(1.0, 0.0), 4u);
 
 const TERRAIN_MATERIAL = 5u;
-const TERRAIN_CORNER = vec2f(-40.0, -92.0); // x and z of the first corner
+const TERRAIN_CORNER = vec2f(-40.0, -92.0); // x and z of the first corner, the same as in terrain.ts
 const TERRAIN_SIZE = 80.0;
 const MAX_TERRAIN_STEPS = 400;
 
@@ -131,11 +132,11 @@ const WATER_MIRROR = 0.3; // reflection when looking straight down, stronger tha
 
 // Measures the ray's distance to the centre directly. The textbook b*b - c
 // loses all precision for shadow rays that start far away, near the horizon.
-fn hitSphere(origin: vec3f, dir: vec3f, sphere: Sphere) -> f32 {
-  let toCenter = sphere.center - origin;
+fn hitSphere(origin: vec3f, dir: vec3f, center: vec3f, radius: f32) -> f32 {
+  let toCenter = center - origin;
   let along = dot(toCenter, dir);
   let offset = toCenter - along * dir;
-  let h2 = sphere.radius * sphere.radius - dot(offset, offset);
+  let h2 = radius * radius - dot(offset, offset);
   if (h2 < 0.0) { return NO_HIT; }
   let h = sqrt(h2);
   if (along - h > EPSILON) { return along - h; }
@@ -166,6 +167,16 @@ fn hitBox(origin: vec3f, dir: vec3f, box: Box) -> vec4f {
   }
   let face = select(vec3f(0.0), sign(d), far == vec3f(leave));
   return vec4f(turnY(normalize(face), box.turn), leave);
+}
+
+// Distance in w, outward normal in xyz.
+fn hitObject(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
+  let object = scene.objects[index];
+  if (object.shape == SPHERE) {
+    let t = hitSphere(origin, dir, object.center, object.size);
+    return vec4f((origin + dir * t - object.center) / object.size, t);
+  }
+  return hitBox(origin, dir, Box(object.center, vec3f(object.size), object.turn, object.material));
 }
 
 // Infinite plane.
@@ -280,18 +291,12 @@ fn isCloser(t: f32, hit: Hit) -> bool {
 
 fn findHit(origin: vec3f, dir: vec3f) -> Hit {
   var hit = Hit(hitWater(origin, dir), vec3f(0.0, 1.0, 0.0), WATER_MATERIAL);
-  for (var i = 0u; i < SPHERE_COUNT; i++) {
-    let sphere = SPHERES[i];
-    let t = hitSphere(origin, dir, sphere);
-    if (isCloser(t, hit)) {
-      hit = Hit(t, (origin + dir * t - sphere.center) / sphere.radius, sphere.material);
-    }
+  for (var i = 0u; i < scene.objectCount; i++) {
+    let found = hitObject(origin, dir, i);
+    if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material); }
   }
-  for (var i = 0u; i < BOX_COUNT; i++) {
-    let box = BOXES[i];
-    let found = hitBox(origin, dir, box);
-    if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, box.material); }
-  }
+  let board = hitBox(origin, dir, FLOOR);
+  if (isCloser(board.w, hit)) { hit = Hit(board.w, board.xyz, FLOOR.material); }
   let terrain = hitTerrain(origin, dir, select(1e9, hit.distance, hit.distance > 0.0));
   if (terrain > 0.0) {
     hit = Hit(terrain, terrainNormal(origin + dir * terrain), TERRAIN_MATERIAL);
@@ -308,14 +313,10 @@ fn shadowOf(material: u32) -> f32 {
 // and casts no shadow.
 fn directLight(origin: vec3f, sun: vec3f) -> f32 {
   var light = 1.0;
-  for (var i = 0u; i < SPHERE_COUNT; i++) {
-    let sphere = SPHERES[i];
-    if (hitSphere(origin, sun, sphere) > 0.0) { light *= shadowOf(sphere.material); }
+  for (var i = 0u; i < scene.objectCount; i++) {
+    if (hitObject(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
   }
-  for (var i = 0u; i < BOX_COUNT; i++) {
-    let box = BOXES[i];
-    if (hitBox(origin, sun, box).w > 0.0) { light *= shadowOf(box.material); }
-  }
+  if (hitBox(origin, sun, FLOOR).w > 0.0) { light = 0.0; }
   if (light > 0.0 && hitTerrain(origin, sun, 1e9) >= 0.0) { light = 0.0; }
   return light;
 }
@@ -541,12 +542,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(frame.size);
   let film = (2.0 * (vec2f(id.xy) + jitter(frame.sampleIndex)) - size) / size.y;
 
-  let forward = normalize(CAMERA_TARGET - CAMERA_POS);
-  let right = normalize(cross(forward, vec3f(0.0, 1.0, 0.0)));
-  let up = cross(right, forward);
-  let dir = normalize(forward + TAN_HALF_FOV * (film.x * right - film.y * up));
+  let dir = normalize(scene.forward + film.x * scene.right - film.y * scene.up);
 
-  let color = vec4f(trace(CAMERA_POS, dir), 1.0);
+  let color = vec4f(trace(scene.cameraPos, dir), 1.0);
   let pixel = id.y * frame.size.x + id.x;
   if (frame.sampleIndex == 0u) {
     accum[pixel] = color;
