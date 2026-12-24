@@ -280,10 +280,18 @@ export function createEditor(host: EditorHost): Editor {
     placeMenu(center.x, center.y, radius, selected.shape, selected.material);
   };
 
+  let wasExplained = false;
   const select = (object: SceneObject | undefined) => {
     selected = object;
     floorSpot = undefined;
     layout();
+    if (!object || wasExplained) return;
+    wasExplained = true;
+    host.say(
+      matchMedia('(pointer: coarse)').matches
+        ? 'Drag it to move it. Its tools are below, swipe them for more.'
+        : 'Drag it to move it. Press X, Y or Z meanwhile to stay on one axis.',
+    );
   };
   const selectFloor = (spot: Vec3) => {
     selected = undefined;

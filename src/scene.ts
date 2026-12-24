@@ -69,6 +69,8 @@ export interface Camera {
 /** What the land is made of and how it is shaped. The order is the same as in trace.wgsl. */
 export const LANDS = ['mountains', 'islands', 'hills', 'dunes', 'canyon', 'craters', 'ice'] as const;
 export type Land = (typeof LANDS)[number];
+/** Whether the land goes on to the horizon instead of standing in the sea. */
+export const isDry = (land: Land): boolean => LANDS.indexOf(land) > LANDS.indexOf('islands');
 
 /** Where the mountains come from: a random seed, a picture as a data URL, or nowhere, for flat land or open sea. */
 export type Mountains = { seed: number } | { picture: string } | null;
@@ -450,4 +452,11 @@ export function packScene(
     integers[at + 13] = bitsOf(peers.slice(0, Math.max(0, MAX_OTHERS - holes.length)));
   });
   return buffer;
+}
+
+/** Whether any object in a packed scene is cut or joined. */
+export function hasPartners(packed: ArrayBuffer): boolean {
+  const integers = new Uint32Array(packed);
+  for (let at = 16; at < integers.length; at += 16) if (integers[at + 12]! | integers[at + 13]!) return true;
+  return false;
 }

@@ -6,6 +6,9 @@ struct Frame {
   size: vec2u,
   sampleIndex: u32,
   firstRow: u32,
+  look: u32, // only for present.wgsl, like the seed
+  seed: u32,
+  isAdaptive: u32, // 1 to skip pixels that will not change any more
 }
 
 // Described in moods.ts, which also sets the order of the fields.
@@ -90,6 +93,8 @@ struct Ray {
 // place of what is inside, its highest corner and the number of triangles
 // inside, or 0 for two smaller boxes. A triangle is three corners with normals.
 @group(0) @binding(6) var<storage, read> models: array<vec4u>;
+// Sum of the squared brightness of all samples, one per pixel. Only used when adaptive.
+@group(0) @binding(7) var<storage, read_write> squares: array<f32>;
 
 const NO_HIT = -1.0;
 const NO_OBJECT = -1;
@@ -102,6 +107,11 @@ const MAX_DEPTH = 8u;
 const MIN_WEIGHT = 0.01;
 // At most one ray waits per level of depth, so the stack cannot overflow.
 const STACK_SIZE = MAX_DEPTH;
+
+const LEAST_SAMPLES = 24u;
+const MOST_ERROR = 0.0015;
+// Uneven on purpose, so two different colours are rarely equally bright.
+const BRIGHTNESS = vec3f(0.5, 0.8, 0.3);
 
 const SHININESS = 120.0;
 const GLASS_IOR = 1.5;
@@ -126,6 +136,11 @@ const DUNES = 3u;
 const CANYON = 4u;
 const CRATERS = 5u;
 const ICE = 6u;
+
+// What a scene does not use is left out, which makes the rest faster. renderer.ts sets these.
+override CARVING = true;
+override MODELS = true;
+override SOIL = true;
 
 const WATER_MATERIAL = 0u;
 const TERRAIN_MATERIAL = 1u;
@@ -469,7 +484,7 @@ fn hitObject(origin: vec3f, dir: vec3f, index: u32, isSolid: bool) -> vec4f {
     case GEM: { found = hitGem(o, d, object.size); }
     case RING: { found = hitRing(o, d, object.size); }
     case MODEL: {
-      found = hitModel(o, d, object.size, u32(object.halfLength), isSolid || object.material == GLASS_MATERIAL);
+      if (MODELS) { found = hitModel(o, d, object.size, u32(object.halfLength), isSolid || object.material == GLASS_MATERIAL); }
     }
     default: { found = hitBar(o, d, object.size, object.halfLength); }
   }
@@ -477,56 +492,58 @@ fn hitObject(origin: vec3f, dir: vec3f, index: u32, isSolid: bool) -> vec4f {
   return vec4f(toWorld(found.xyz, index), found.w);
 }
 
-// An object with holes, or one that is joined to others. Follows the ray from
-// surface to surface of everything involved, up to the first one that is left.
-// A ray is inside of whatever it is going to leave next.
-fn hitCarved(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
-  var next: array<vec4f, MAX_OTHERS>;
-  var objects: array<u32, MAX_OTHERS>;
-  next[0] = hitObject(origin, dir, index, true);
-  if (next[0].w < 0.0) { return MISSED; }
-  objects[0] = index;
+// An object the way it shows. One with holes, or one that is joined to others,
+// follows the ray from surface to surface of everything involved, up to the
+// first one that is left. A ray is inside of whatever it is going to leave next.
+// There is only one call of hitObject, because every copy of it takes the
+// graphics driver seconds to compile.
+fn hitVisible(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
   let cuts = scene.objects[index].cuts;
   var others = cuts | scene.objects[index].peers;
+  let isWhole = !CARVING || others == 0u;
+  var next: array<vec4f, MAX_OTHERS>;
+  var objects: array<u32, MAX_OTHERS>;
   var count = 1u;
-  while (others != 0u && count < MAX_OTHERS) {
-    let other = firstTrailingBit(others);
-    others &= others - 1u;
-    next[count] = hitObject(origin, dir, other, true);
-    objects[count] = other;
-    count++;
-  }
+  var place = 0u; // in the lists, of the object to look at
+  var object = index;
+  var start = 0.0;
 
-  for (var step = 0; step < 48; step++) {
-    if (next[0].w < 0.0) { return MISSED; }
-    var first = 0u;
+  for (var step = 0; step < 56; step++) {
+    var found = hitObject(origin + dir * start, dir, object, !isWhole);
+    if (isWhole) { return found; }
+    found.w = select(-1.0, found.w + start, found.w > 0.0);
+    if (place == 0u && found.w < 0.0) { return MISSED; }
+    next[place] = found;
+    objects[place] = object;
+
+    if (others != 0u && count < MAX_OTHERS) {
+      object = firstTrailingBit(others);
+      others &= others - 1u;
+      place = count;
+      count++;
+      continue;
+    }
+
+    place = 0u;
     var nearest = next[0].w;
     for (var i = 1u; i < count; i++) {
       if (next[i].w < 0.0) { continue; }
       // Where two surfaces lie in the same place, the hole wins.
       let t = next[i].w + select(2.0, -2.0, dot(next[i].xyz, dir) < 0.0) * 1e-4;
-      if (t < nearest) { nearest = t; first = i; }
+      if (t < nearest) { nearest = t; place = i; }
     }
-    let isCut = first > 0u && ((cuts >> objects[first]) & 1u) == 1u;
-    var isLeft = first == 0u || (isCut && dot(next[0].xyz, dir) > 0.0);
+    object = objects[place];
+    let isCut = place > 0u && ((cuts >> object) & 1u) == 1u;
+    var isLeft = place == 0u || (isCut && dot(next[0].xyz, dir) > 0.0);
     for (var i = 1u; i < count && isLeft; i++) {
       // A joined object hides the surface of this one, but not of a hole through both.
-      if (i == first || (isCut && ((cuts >> objects[i]) & 1u) == 0u)) { continue; }
+      if (i == place || (isCut && ((cuts >> objects[i]) & 1u) == 0u)) { continue; }
       if (next[i].w > 0.0 && dot(next[i].xyz, dir) > 0.0) { isLeft = false; }
     }
-    let found = next[first];
-    if (isLeft) { return vec4f(select(found.xyz, -found.xyz, isCut), found.w); }
-    let further = hitObject(origin + dir * found.w, dir, objects[first], true);
-    next[first] = select(MISSED, vec4f(further.xyz, further.w + found.w), further.w > 0.0);
+    start = next[place].w;
+    if (isLeft) { return vec4f(select(next[place].xyz, -next[place].xyz, isCut), start); }
   }
   return MISSED;
-}
-
-fn hitVisible(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
-  if ((scene.objects[index].cuts | scene.objects[index].peers) == 0u) {
-    return hitObject(origin, dir, index, false);
-  }
-  return hitCarved(origin, dir, index);
 }
 
 // Infinite plane.
@@ -669,6 +686,7 @@ fn directLight(origin: vec3f, sun: vec3f) -> f32 {
   var light = 1.0;
   for (var i = 0u; i < scene.objectCount; i++) {
     if (hitVisible(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
+    if (light == 0.0) { return 0.0; }
   }
   if (scene.floorMaterial != NO_FLOOR && hitBox(origin - FLOOR_CENTER, sun, FLOOR_HALF_SIZE).w > 0.0) {
     light *= shadowOf(scene.floorMaterial);
@@ -806,7 +824,10 @@ fn alien(p: vec3f) -> vec3f {
 
 // Where the crust is open: 1 in the middle of a crack.
 fn lavaCrack(p: vec3f) -> f32 {
-  let n = clouds(p * 1.9);
+  return crackAt(clouds(p * 1.9));
+}
+
+fn crackAt(n: f32) -> f32 {
   return smoothstep(0.085, 0.0, abs(n - 0.5));
 }
 
@@ -848,15 +869,16 @@ fn lavaGlow(p: vec3f) -> vec3f {
 // Dents the surface of the rough materials. Only the shading changes.
 fn bumped(kind: u32, p: vec3f, normal: vec3f) -> vec3f {
   let step = 0.02;
+  let isAlien = kind == ALIEN;
   var slope = vec3f(0.0);
-  for (var axis = 0; axis < 3; axis++) {
+  // Both sides along every axis. One call in a loop compiles much faster than six.
+  for (var i = 0; i < 6; i++) {
+    let axis = i >> 1u;
+    let direction = select(-1.0, 1.0, (i & 1) == 1);
     var side = vec3f(0.0);
-    side[axis] = step;
-    if (kind == ALIEN) {
-      slope[axis] = clouds((p + side) * 1.5) - clouds((p - side) * 1.5);
-    } else {
-      slope[axis] = lavaCrack(p - side) - lavaCrack(p + side);
-    }
+    side[axis] = direction * step;
+    let n = clouds((p + side) * select(1.9, 1.5, isAlien));
+    slope[axis] += direction * select(-crackAt(n), n, isAlien);
   }
   slope *= select(0.10, 0.5, kind == ALIEN) / (2.0 * step);
   return normalize(normal - 0.5 * (slope - normal * dot(slope, normal)));
@@ -924,15 +946,16 @@ fn soil(point: vec3f, normal: vec3f, detail: f32) -> vec3f {
 
 // Small dents: ripples in the sand, stones in the dust.
 fn soilNormal(point: vec3f, normal: vec3f, detail: f32) -> vec3f {
-  var slope = vec2f(0.0);
-  if (scene.land == DUNES) {
-    let bend = 1.6 * noise(point * vec3f(0.6, 0.0, 0.6));
-    slope = vec2f(0.35, 0.94) * 0.16 * cos((point.x * 0.35 + point.z * 0.94 + bend) * 15.0);
-  } else if (scene.land == CRATERS || scene.land == HILLS || scene.land == CANYON) {
-    let p = point * 5.0;
-    let middle = noise(p);
-    slope = 0.45 * vec2f(noise(p + vec3f(0.3, 0.0, 0.0)) - middle, noise(p + vec3f(0.0, 0.0, 0.3)) - middle);
+  if (scene.land == ICE) { return normal; }
+  let isDune = scene.land == DUNES;
+  var n: vec3f;
+  for (var i = 0; i < select(3, 1, isDune); i++) {
+    var p = point * select(vec3f(5.0), vec3f(0.6, 0.0, 0.6), isDune);
+    if (i > 0) { p[2 * i - 2] += 0.3; }
+    n[i] = noise(p);
   }
+  var slope = 0.45 * (n.yz - n.x);
+  if (isDune) { slope = vec2f(0.35, 0.94) * 0.16 * cos((point.x * 0.35 + point.z * 0.94 + 1.6 * n.x) * 15.0); }
   return normalize(normal - detail * vec3f(slope.x, 0.0, slope.y));
 }
 
@@ -1005,7 +1028,7 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
     let above = point + select(hit.normal, -hit.normal, isInside) * gap;
     var normal = select(hit.normal, -hit.normal, isInside);
     if (isWater) { normal = waterNormal(point, hit.distance); }
-    let isSoil = material.kind == ROCK && scene.land > ISLANDS;
+    let isSoil = SOIL && material.kind == ROCK && scene.land > ISLANDS;
     let detail = exp(-hit.distance * 0.035);
     if (isSoil) {
       normal = soilNormal(point, normal, detail);
@@ -1091,6 +1114,26 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
   return min(color, vec3f(1.0));
 }
 
+// Whether more samples would change a pixel by less than the eye can see. The
+// samples are spread evenly, so their error shrinks faster than that of random ones.
+fn isSettled(pixel: u32) -> bool {
+  let sum = accum[pixel];
+  let mean = dot(sum.rgb, BRIGHTNESS) / sum.a;
+  let variance = max(squares[pixel] / sum.a - mean * mean, 0.0);
+  return sqrt(variance) * pow(sum.a, -0.8) < MOST_ERROR;
+}
+
+// Looks at the neighbours too, because an edge can hide between the first samples of a pixel.
+fn isAreaSettled(at: vec2i) -> bool {
+  let last = vec2i(frame.size) - 1;
+  for (var y = max(at.y - 1, 0); y <= min(at.y + 1, last.y); y++) {
+    for (var x = max(at.x - 1, 0); x <= min(at.x + 1, last.x); x++) {
+      if (!isSettled(u32(y) * frame.size.x + u32(x))) { return false; }
+    }
+  }
+  return true;
+}
+
 // Position inside the pixel: the centre first, then an even spread (R2 sequence).
 fn jitter(index: u32) -> vec2f {
   return fract(0.5 + f32(index) * vec2f(0.7548776662, 0.5698402910));
@@ -1101,16 +1144,20 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let at = vec2u(id.x, id.y + frame.firstRow);
   if (any(at >= frame.size)) { return; }
 
+  let pixel = at.y * frame.size.x + at.x;
+  let isFirst = frame.sampleIndex == 0u;
+  if (frame.isAdaptive == 1u && frame.sampleIndex >= LEAST_SAMPLES && isAreaSettled(vec2i(at))) { return; }
+
   let size = vec2f(frame.size);
-  let film = (2.0 * (vec2f(at) + jitter(frame.sampleIndex)) - size) / size.y;
+  let count = select(u32(accum[pixel].a), 0u, isFirst);
+  let film = (2.0 * (vec2f(at) + jitter(count)) - size) / size.y;
 
   let dir = normalize(scene.forward + film.x * scene.right - film.y * scene.up);
 
   let color = vec4f(trace(scene.cameraPos, dir), 1.0);
-  let pixel = at.y * frame.size.x + at.x;
-  if (frame.sampleIndex == 0u) {
-    accum[pixel] = color;
-  } else {
-    accum[pixel] += color;
+  accum[pixel] = select(accum[pixel] + color, color, isFirst);
+  if (frame.isAdaptive == 1u) {
+    let brightness = dot(color.rgb, BRIGHTNESS);
+    squares[pixel] = select(squares[pixel], 0.0, isFirst) + brightness * brightness;
   }
 }

@@ -4,6 +4,8 @@ export interface Pace {
   measure(pixels: number): Promise<void>;
   /** How many pixels it traces in the given time. */
   pixelsIn(milliseconds: number): number;
+  /** Returns a function that forgets everything learned in between. */
+  remember(): () => void;
 }
 
 export function createPace(device: GPUDevice): Pace {
@@ -23,5 +25,9 @@ export function createPace(device: GPUDevice): Pace {
       pixelsPerMs += (pixels / spent - pixelsPerMs) * Math.max(0.2, 1 / measurements);
     },
     pixelsIn: (milliseconds) => pixelsPerMs * milliseconds,
+    remember() {
+      const before = { pixelsPerMs, measurements };
+      return () => ({ pixelsPerMs, measurements } = before);
+    },
   };
 }

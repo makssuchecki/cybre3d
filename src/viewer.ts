@@ -5,6 +5,8 @@ import type { Renderer } from './renderer';
 import { viewFrom, type Camera, type Scene } from './scene';
 
 /** Enough for clean edges on screen. Only an exported picture gets more, so editing leaves the graphics card alone. */
+/** Every pixel of an export gets this many, like LEAST_SAMPLES in trace.wgsl. */
+const SURE_SAMPLES = 24;
 const PREVIEW_SAMPLES = 16;
 const TRANSITION_MS = 2500;
 /** Work for one frame: longer keeps the graphics card busier, shorter keeps the page quicker. */
@@ -61,7 +63,7 @@ export interface Viewer {
   export(options: ExportOptions): Promise<void>;
   cancelExport(): void;
   /** Seconds that an export will take, judged by the work so far. */
-  estimate(size: Size, samples: number): number;
+  estimate(size: Size, samples: number, frames: number): number;
   stop(): void;
 }
 
@@ -69,7 +71,14 @@ export function createViewer(
   canvas: HTMLCanvasElement,
   renderer: Renderer,
   scene: Scene,
-  host: { onPlaying(isPlaying: boolean): void; /** Lifts the camera out of the ground. */ clearGround(camera: Camera): void },
+  host: {
+    onPlaying(isPlaying: boolean): void;
+    /** Lifts the camera out of the ground. */
+    clearGround(camera: Camera): void;
+    /** Called when the scene has to wait for the graphics driver, and again when it is there. */
+    onPreparing(isPreparing: boolean): void;
+    onFailed(error: unknown): void;
+  },
 ): Viewer {
   const pace = createPace(renderer.device);
   let stopped = false;
@@ -108,7 +117,7 @@ export function createViewer(
   const resize = () => {
     needsResize = false;
     if (job) {
-      renderer.resize(job.width, job.height);
+      renderer.resize(job.width, job.height, true);
       return;
     }
     const { width, height } = shownSize();
@@ -123,6 +132,23 @@ export function createViewer(
     return transition !== undefined || playing !== undefined || renderer.samples < sampleLimit();
   };
 
+  let isPreparing = false;
+  let isCancelled = false; // an export that still waits
+  const prepare = async () => {
+    if (isPreparing) return;
+    isPreparing = true;
+    host.onPreparing(true);
+    try {
+      while (!renderer.isReady) await renderer.ready();
+      host.onPreparing(false);
+      if (!stopped) updateView();
+    } catch (error) {
+      host.onFailed(error);
+    } finally {
+      isPreparing = false;
+    }
+  };
+
   /** Sends the scene to the graphics card the way it is at this moment of its loop. */
   const showMoment = () => {
     const { width, height } = job ?? shownSize();
@@ -131,6 +157,7 @@ export function createViewer(
     else if (!job && playing) now = sceneAt(scene, ((performance.now() - playing.startedAt) / 1000 / scene.motion.seconds) % 1);
     if (now !== scene) host.clearGround(now.camera);
     renderer.setScene(viewFrom(now.camera, width / height), now);
+    if (!renderer.isReady) void prepare();
   };
 
   const frame = () => {
@@ -264,8 +291,13 @@ export function createViewer(
       setPlaying({ startedAt: performance.now(), once });
     },
     pause: () => setPlaying(undefined),
-    export: (options) =>
-      new Promise((resolve, reject) => {
+    export: async (options) => {
+      transition = undefined;
+      isCancelled = false;
+      await renderer.ready();
+      if (isCancelled) throw new Error('Cancelled');
+      const forget = pace.remember(); // skipped pixels make the graphics card look faster than it is
+      await new Promise<void>((resolve, reject) => {
         transition = undefined;
         renderer.setMood(scene.sky);
         const picture = document.createElement('canvas');
@@ -275,14 +307,20 @@ export function createViewer(
         needsResize = true;
         updateView();
         if (document.hidden && waiting === 0) frame();
-      }),
+      }).finally(forget);
+    },
     cancelExport() {
+      isCancelled = true;
       const cancelled = job;
       if (!cancelled) return;
       endJob();
       cancelled.reject(new Error('Cancelled'));
     },
-    estimate: ({ width, height }, samples) => (width * height * samples) / pace.pixelsIn(1000),
+    estimate: ({ width, height }, samples, frames) => {
+      // About half of the pixels are done early. See isSettled in trace.wgsl.
+      const needed = Math.min(samples, SURE_SAMPLES) + Math.max(0, samples - SURE_SAMPLES) / 2;
+      return (width * height * needed * frames) / pace.pixelsIn(1000);
+    },
     stop() {
       stopped = true;
       cancelAnimationFrame(frameRequest);

@@ -156,8 +156,15 @@ function readGlb(bytes: ArrayBuffer): Float32Array {
     return { start, stride: part.byteStride ?? size, count: accessor.count, type: accessor.componentType };
   };
 
+  let visits = 0;
+  /** A damaged file could go round in circles, or name the same part again and again. */
+  const visit = () => {
+    if (++visits > 20_000) throw new Error('the model has too many parts');
+  };
+
   const addMesh = (index: number, m: Matrix) => {
     for (const { attributes, indices, mode = 4, extensions } of file.meshes![index]!.primitives) {
+      visit();
       if (mode !== 4) continue; // lines and points
       if (extensions && 'KHR_draco_mesh_compression' in extensions) {
         throw new Error('the model is compressed. Export it without compression');
@@ -187,10 +194,9 @@ function readGlb(bytes: ArrayBuffer): Float32Array {
     }
   };
 
-  let visits = 0;
   const addNode = (index: number, parent: Matrix, depth: number) => {
-    // A damaged file could go round in circles.
-    if (depth > 64 || ++visits > 20_000) throw new Error('the model has too many parts');
+    visit();
+    if (depth > 64) throw new Error('the model has too many parts');
     const node = file.nodes![index]!;
     const matrix = multiply(parent, matrixOf(node));
     if (node.mesh !== undefined) addMesh(node.mesh, matrix);

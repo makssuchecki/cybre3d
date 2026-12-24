@@ -42,6 +42,26 @@ label {
   width: 100%;
   height: 100%;
   touch-action: none;
+  background: center / cover;
+}
+
+/* The controls arrive when they work. */
+#console,
+#scenes,
+#open-claude {
+  transition: translate 0.5s ease-out, opacity 0.5s;
+}
+
+#console[inert] {
+  translate: 0 130%;
+}
+
+:is(#scenes, #open-claude)[inert] {
+  opacity: 0;
+}
+
+.actions[inert] {
+  opacity: 0.4;
 }
 
 /* While something moves the picture is small. Big square pixels are honest about it. */
@@ -213,7 +233,9 @@ label:focus-within {
   line-height: 1;
 }
 
+/* Always as wide, so the buttons beside it stay where they are. */
 #message {
+  width: clamp(180px, 100vw - 620px, 560px);
   margin: 0;
 }
 
@@ -1151,6 +1173,7 @@ dialog .lcd:empty {
 
   #message {
     position: absolute;
+    width: auto;
     top: calc(100% + 8px);
     left: 0;
     padding: 6px 12px 7px;
@@ -1389,6 +1412,15 @@ dialog .lcd:empty {
     touch-action: pan-x;
   }
 
+  /* The row does not fit, so what is needed most comes first. */
+  :is(#motion, #cut, #join) {
+    order: 1;
+  }
+
+  #deselect {
+    order: 2;
+  }
+
   #object-menu .knob,
   #color {
     flex: none;
@@ -1496,6 +1528,7 @@ dialog .lcd:empty {
 
 [data-failed] #message:not(:empty) {
   position: static;
+  width: auto;
   max-width: none;
   background: none;
   color: inherit;

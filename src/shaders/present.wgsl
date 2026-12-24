@@ -28,7 +28,7 @@ fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 fn average(at: vec2i) -> vec3f {
   let id = vec2u(clamp(at, vec2i(0), vec2i(frame.size) - 1));
   let sum = accum[id.y * frame.size.x + id.x];
-  return sum.rgb / sum.a; // alpha counts the samples
+  return sum.rgb / max(sum.a, 1.0); // alpha counts the samples
 }
 
 // p is in pixels. Blends the four nearest.

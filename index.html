@@ -75,8 +75,8 @@
     <div id="top">
       <header id="plate" class="gel">
         <h1>CYBRE3D</h1>
-        <p id="message" role="status">Starting…</p>
-        <div class="actions">
+        <p id="message" role="status">Starting… The first time takes a few seconds.</p>
+        <div class="actions" inert>
           <button id="reset-view" type="button" hidden>Reset<span class="wide"> view</span></button>
           <button id="play" type="button" aria-pressed="false" title="Play or pause (Space)" hidden>Play</button>
           <button id="undo" type="button" disabled>Undo</button>
@@ -85,15 +85,15 @@
           <button id="share" type="button">Share</button>
         </div>
       </header>
-      <nav id="scenes" aria-label="Ready scenes">
+      <nav id="scenes" inert aria-label="Ready scenes">
         <button id="surprise" class="tile" type="button">Surprise me</button>
         <button id="open-community" class="tile" type="button">Community</button>
       </nav>
     </div>
 
-    <button id="open-claude" type="button">Ask Claude</button>
+    <button id="open-claude" type="button" inert>Ask Claude</button>
 
-    <div id="console">
+    <div id="console" inert>
       <div id="tabs" class="gel" role="group" aria-label="Tools">
         <button type="button" data-for="objects">Objects</button>
         <button type="button" data-for="scenes">Scenes</button>

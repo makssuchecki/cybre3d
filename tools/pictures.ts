@@ -22,6 +22,7 @@ async function render(scene: Scene, view: CameraView, width: number, height: num
   renderer.setTerrain(scene.mountains && 'seed' in scene.mountains ? generateTerrain(scene.mountains.seed, scene.land) : flatTerrain());
   renderer.setMood(scene.sky);
   renderer.setScene(view, scene);
+  await renderer.ready();
   while (renderer.samples < SAMPLES - 1) {
     renderer.render(height * 16, SAMPLES - 1);
     await renderer.device.queue.onSubmittedWorkDone();

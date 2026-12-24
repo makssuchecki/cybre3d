@@ -180,7 +180,7 @@ export function createStudio(
       return;
     }
     start.disabled = false;
-    note.textContent = `Takes ${roughTime(viewer.estimate(format, quality.samples * frames()))} on this device.`;
+    note.textContent = `Takes ${roughTime(viewer.estimate(format, quality.samples, frames()))} on this device.`;
   };
 
   /** A group of buttons of which one is pressed. */

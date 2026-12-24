@@ -10,7 +10,7 @@ import { importModel, isModelFile } from './import-model';
 import { isSceneLink, linkFrom, sceneFromLink } from './link';
 import type { Mood } from './moods';
 import { createRenderer } from './renderer';
-import { copyScene, LANDS, viewFrom, WATER_LEVEL, type Land, type Mountains, type Scene, type Vec3 } from './scene';
+import { copyScene, isDry, LANDS, viewFrom, WATER_LEVEL, type Land, type Mountains, type Scene, type Vec3 } from './scene';
 import { SCENES } from './scenes';
 import { isSkyId, SKIES, SKY_IDS, type SkyId } from './skies';
 import { createStudio, download } from './studio';
@@ -74,7 +74,9 @@ function onFile(selector: string, onPick: (file: File) => Promise<void>, onError
 }
 
 async function start() {
-  const renderer = await createRenderer(canvas);
+  // The graphics driver works on this while the land is made.
+  const gettingRenderer = createRenderer(canvas);
+  gettingRenderer.catch(() => {}); // reported below
 
   // The address can name a ready scene or a sky, for example /#moon-temple or /#night.
   const fromAddress = location.hash.slice(1);
@@ -82,13 +84,23 @@ async function start() {
   const scene: Scene = copyScene(opening.scene);
   if (isSkyId(fromAddress)) scene.sky = SKIES[fromAddress].sky;
   let homeCamera = opening.scene.camera;
+  // A small picture of what is coming.
+  if (!isSceneLink(location.hash)) canvas.style.backgroundImage = `url(${opening.picture})`;
+  await new Promise((resolve) => setTimeout(resolve, 60)); // shows it first
   let heights = await heightsOf(scene);
+  const renderer = await gettingRenderer;
 
   const playButton = element<HTMLButtonElement>('#play');
   const viewer = createViewer(canvas, renderer, scene, {
     onPlaying: (isPlaying) => {
       document.body.toggleAttribute('data-playing', isPlaying);
       playButton.textContent = isPlaying ? 'Pause' : 'Play';
+    },
+    onPreparing: (isPreparing) =>
+      say(isPreparing ? 'Preparing this scene. The first time takes a few seconds.' : 'Ready.'),
+    onFailed: (error) => {
+      console.error(error);
+      say('This graphics card cannot show everything in this scene.');
     },
     clearGround: (camera) => {
       const [x, y, z] = viewFrom(camera, 1).position;
@@ -240,7 +252,7 @@ async function start() {
   element('#surprise').addEventListener('click', async () => {
     await replaceScene(surprise());
     window.history.replaceState(null, '', location.pathname + location.search);
-    say('A new scene. Click again for another one.');
+    say('A new scene. Press it again for another one.');
   });
 
   for (const { id, name, picture, scene: ready } of SCENES) {
@@ -313,7 +325,7 @@ async function start() {
   flatButton.addEventListener('click', async () => {
     const isFlat = scene.mountains === null;
     await showLand(scene.land, isFlat ? newSeed() : null);
-    if (!isFlat) say(scene.land === 'mountains' || scene.land === 'islands' ? 'Only the open sea.' : 'Flat to the horizon.');
+    if (!isFlat) say(isDry(scene.land) ? 'Flat to the horizon.' : 'Only the open sea.');
   });
   onFile(
     '#heightmap',
@@ -479,14 +491,19 @@ async function start() {
   markLand();
   showHeights(heights);
   viewer.lookChanged();
+  for (const part of document.querySelectorAll('[inert]')) part.removeAttribute('inert');
   say(
     matchMedia('(pointer: coarse)').matches
       ? 'Tap an object to select it, then drag it. Use two fingers to zoom and travel.'
-      : 'Drag objects to move them, with X, Y or Z along one axis. Hold the wheel to look around.',
+      : 'Drag an object to move it, or the sky to look around. New objects are below.',
   );
   await openLink();
   await community.openAddress(location.hash);
   claude.connect();
+  setTimeout(() => {
+    canvas.style.backgroundImage = '';
+    renderer.warmUp();
+  }, 4000);
   new ResizeObserver(editor.layout).observe(canvas);
 }
 

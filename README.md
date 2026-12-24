@@ -61,7 +61,9 @@ Good ideas that don't fit go to [LATER.md](LATER.md).
 
 ## How it works
 
-TypeScript and WebGPU, without a 3D library. The raytracer is one [WGSL compute shader](src/shaders/trace.wgsl) that adds one sample per pixel at a time. While you edit, it renders a light preview and then stops. Only an exported picture gets the full quality.
+TypeScript and WebGPU, without a 3D library. The raytracer is one [WGSL compute shader](src/shaders/trace.wgsl) that adds one sample per pixel at a time. While you edit, it renders a light preview and then stops. Only an exported picture gets the full quality. An export spends its samples where they still make a difference, so flat sky is done early and edges get them all.
+
+The first visit takes a few seconds longer, because the graphics driver has to prepare the raytracer. The browser keeps the result.
 
 ## Run it locally
 
