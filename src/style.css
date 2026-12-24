@@ -625,7 +625,26 @@ progress::-moz-progress-bar {
   text-decoration: underline;
 }
 
-/* Asking Claude */
+/* Asking Claude: a quiet word in the corner */
+
+#open-claude {
+  position: fixed;
+  top: calc(20px + env(safe-area-inset-top));
+  right: 20px;
+  padding: 5px 11px 6px;
+  border-radius: 14px;
+  background: rgb(32 37 26 / 0.35);
+  color: var(--shine);
+  font-size: 10px;
+}
+
+:is(#open-claude:hover, #open-claude:focus-visible) {
+  background: var(--ink);
+}
+
+:is([data-studio], [data-failed]) #open-claude {
+  display: none;
+}
 
 #claude {
   box-sizing: border-box;
@@ -762,6 +781,37 @@ progress::-moz-progress-bar {
 #selection .reach {
   fill: none;
   stroke: none;
+}
+
+/* The axis that an object is moving along. */
+#axes {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#axes line {
+  stroke: var(--shine);
+  stroke-width: 2;
+}
+
+#axes .shade {
+  stroke: var(--ink);
+  stroke-width: 6;
+}
+
+#axes text {
+  fill: var(--shine);
+  stroke: var(--ink);
+  stroke-width: 5;
+  paint-order: stroke;
+  font-size: 18px;
+}
+
+[data-transform] #object-menu {
+  visibility: hidden;
 }
 
 #object-menu {
@@ -913,6 +963,19 @@ progress::-moz-progress-bar {
 
   [data-quiet] #message {
     opacity: 0;
+  }
+
+  /* Only beside the ready scenes, just above them. */
+  #open-claude {
+    top: auto;
+    right: var(--right);
+    bottom: calc(var(--tray-bottom) + var(--tray) + 8px);
+    min-height: 36px;
+    border-radius: 18px;
+  }
+
+  :is(body:not([data-tab='scenes']), [data-selected]) #open-claude {
+    display: none;
   }
 
   #console {
@@ -1161,7 +1224,7 @@ progress::-moz-progress-bar {
   background: var(--ink) center / cover;
 }
 
-[data-failed] :is(#claude, #view, #console, #scenes, #studio, #plate .actions, #selection, #object-menu) {
+[data-failed] :is(#claude, #view, #console, #scenes, #studio, #plate .actions, #selection, #axes, #object-menu) {
   display: none;
 }
 

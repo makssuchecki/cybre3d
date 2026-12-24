@@ -32,12 +32,17 @@
       <g class="lift tip"><circle class="reach" r="24" /><circle r="9" /></g>
     </svg>
 
+    <svg id="axes" aria-hidden="true">
+      <g hidden><line class="shade" /><line /><text /></g>
+      <g hidden><line class="shade" /><line /><text /></g>
+    </svg>
+
     <div id="object-menu" class="gel" role="group" aria-label="Selected object" hidden>
       <div class="materials"></div>
       <div class="actions">
-        <button id="smaller" class="knob" type="button" aria-label="Smaller" title="Smaller">−</button>
+        <button id="smaller" class="knob" type="button" aria-label="Smaller" title="Smaller (S: scale with the mouse)">−</button>
         <button id="larger" class="knob" type="button" aria-label="Larger" title="Larger">+</button>
-        <button id="turn" class="knob" type="button" aria-label="Turn" title="Turn (R)">
+        <button id="turn" class="knob" type="button" aria-label="Turn" title="Turn a little (R: turn with the mouse)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.500-5.400M17 2v5h-5" /></svg>
         </button>
         <button id="motion" class="knob" type="button" aria-label="Change motion" title="Motion: still, spin, float, circle (M)">
@@ -67,9 +72,10 @@
       </header>
       <nav id="scenes" aria-label="Ready scenes">
         <button id="surprise" class="tile" type="button">Surprise me</button>
-        <button id="open-claude" class="tile" type="button">Ask Claude</button>
       </nav>
     </div>
+
+    <button id="open-claude" type="button">Ask Claude</button>
 
     <div id="console">
       <div id="tabs" class="gel" role="group" aria-label="Tools">

@@ -4,4 +4,4 @@ bundle/
 *.mcpb
 *.local
 .DS_Store
-CLAUDE.md
+/CLAUDE.md

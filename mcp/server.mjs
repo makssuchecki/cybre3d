@@ -137,7 +137,7 @@ function sendFile(response, name) {
   let content = readFileSync(path);
   if (name === '/index.html') {
     // Unlike the public page, this one may talk to the server it came from.
-    content = content.toString('utf8').replace("default-src 'none'", "default-src 'none'; connect-src 'self'");
+    content = content.toString('utf8').replace(/default-src (?:'|&#39;)none(?:'|&#39;);/, "$& connect-src 'self';");
   }
   response.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(name)] ?? 'application/octet-stream' });
   response.end(content);

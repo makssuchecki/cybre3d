@@ -79,6 +79,10 @@ const MOTION_NAMES: Record<Motion, string> = {
   circle: 'It circles around the middle.',
 };
 
+/** As in Blender, where Z points up and Y away from the viewer. */
+const AXES: Record<string, Vec3> = { x: [1, 0, 0], y: [0, 0, -1], z: [0, 1, 0] };
+const AXIS_REACH = 40; // how far the line that shows an axis goes
+
 const CLICK_DISTANCE = 5; // pixels a pointer may move and still count as a click
 const TAP_DISTANCE = 12; // the same for a finger
 const FINGER_REACH = 16; // pixels a finger may miss an object by
@@ -103,6 +107,22 @@ const WORLD = { minX: -50, maxX: 50, maxY: 30, minZ: -100, maxZ: 25 };
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
+type TransformKind = 'move' | 'turn' | 'scale';
+/** An object that follows the mouse until it is dropped. */
+interface Transform {
+  kind: TransformKind;
+  object: SceneObject;
+  before: SceneObject;
+  start: { x: number; y: number };
+  last: { x: number; y: number };
+  /** Started by dragging, so it ends with the mouse button. */
+  isDrag: boolean;
+  /** Moves along this axis only, or with exclude along the other two. */
+  lock: { axis: string; exclude: boolean } | undefined;
+  /** An exact amount, while it is being typed. */
+  typed: string;
+}
+
 export interface EditorHost {
   canvas: HTMLCanvasElement;
   scene: Scene;
@@ -112,6 +132,8 @@ export interface EditorHost {
   setLightDir(dir: Vec3): void;
   /** Call after every change to the scene. */
   sceneChanged(): void;
+  /** Call before a change that takes a while and can be cancelled. */
+  beforeTransform(): void;
   /** Between start and end the picture is rendered small, to follow the hand. */
   startMoving(): void;
   endMoving(): void;
@@ -353,6 +375,197 @@ export function createEditor(host: EditorHost): Editor {
     changed();
   };
 
+  // Moving, turning and scaling with the keyboard, as in Blender
+
+  let transform: Transform | undefined;
+  let mouse = { x: innerWidth / 2, y: innerHeight / 2 };
+  const axisLines = [...document.querySelectorAll<SVGGElement>('#axes g')];
+
+  const lockedAxes = (): string[] => {
+    const lock = transform?.lock;
+    if (!lock) return [];
+    return lock.exclude ? Object.keys(AXES).filter((axis) => axis !== lock.axis) : [lock.axis];
+  };
+  const showAxes = () => {
+    const names = lockedAxes();
+    const center = transform?.object.center ?? [0, 0, 0];
+    axisLines.forEach((group, i) => {
+      const name = names[i];
+      group.toggleAttribute('hidden', !name);
+      if (!name) return;
+      const axis = AXES[name]!;
+      // Only the part in front of the camera can be drawn.
+      const depth = toPage(center).depth;
+      const slope = dot(axis, view().forward);
+      const toCamera = (0.1 - depth) / slope;
+      const from = slope > 0 ? Math.max(-AXIS_REACH, toCamera) : -AXIS_REACH;
+      const to = slope < 0 ? Math.min(AXIS_REACH, toCamera) : AXIS_REACH;
+      const a = toPage(add(center, scale(axis, from)));
+      const b = toPage(add(center, scale(axis, to)));
+      for (const line of group.querySelectorAll('line')) {
+        line.setAttribute('x1', String(a.x));
+        line.setAttribute('y1', String(a.y));
+        line.setAttribute('x2', String(b.x));
+        line.setAttribute('y2', String(b.y));
+      }
+      const spot = toPage(add(center, scale(axis, 1.6 * (transform?.object.size ?? 1) + 0.4)));
+      const label = group.querySelector('text')!;
+      label.textContent = name.toUpperCase();
+      label.setAttribute('x', String(spot.x + 10));
+      label.setAttribute('y', String(spot.y - 10));
+    });
+  };
+  const describeTransform = () => {
+    if (!transform) return;
+    const { kind, typed, lock, isDrag } = transform;
+    if (isDrag && !lock) return;
+    const what = { move: 'Moving', turn: 'Turning', scale: 'Scaling' }[kind];
+    const names = lockedAxes().map((name) => name.toUpperCase());
+    const along = names.length > 0 && kind !== 'scale' ? ` ${kind === 'move' ? 'along' : 'around'} ${names.join(' and ')}` : '';
+    const amount = typed ? `: ${typed}` : '';
+    const end = isDrag ? 'Let go to place it.' : 'Click to place it, Esc to cancel.';
+    host.say(`${what}${along}${amount}. ${end}`);
+  };
+
+  /** How far the mouse has gone along the locked axis or plane, in the world. */
+  const lockedMove = ({ before, start, last, lock, typed }: Transform): Vec3 | undefined => {
+    const axis = AXES[lock?.axis ?? 'x']!;
+    const amount = Number.parseFloat(typed);
+    if (typed) return Number.isFinite(amount) && !lock?.exclude ? scale(axis, amount) : [0, 0, 0];
+    const from = rayAt(start.x, start.y);
+    const to = rayAt(last.x, last.y);
+    if (lock?.exclude) {
+      const onPlane = ({ origin, dir }: Ray): Vec3 | undefined => {
+        const distance = dot(add(before.center, scale(origin, -1)), axis) / dot(dir, axis);
+        return distance > 0 && distance < FARTHEST_DRAG ? add(origin, scale(dir, distance)) : undefined;
+      };
+      const a = onPlane(from);
+      const b = onPlane(to);
+      return a && b && add(b, scale(a, -1));
+    }
+    /** The place on the axis that is nearest to the ray. */
+    const onAxis = ({ origin, dir }: Ray): number | undefined => {
+      const along = dot(dir, axis);
+      const apart = 1 - along * along;
+      if (apart < 1e-3) return undefined; // looking along the axis
+      const gap = add(origin, scale(before.center, -1));
+      return (dot(gap, axis) - along * dot(gap, dir)) / apart;
+    };
+    const a = onAxis({ ...from, dir: normalize(from.dir) });
+    const b = onAxis({ ...to, dir: normalize(to.dir) });
+    if (a === undefined || b === undefined) return undefined;
+    return scale(axis, clamp(b - a, -FARTHEST_DRAG, FARTHEST_DRAG));
+  };
+
+  const applyTransform = () => {
+    if (!transform) return;
+    const { kind, object, before, start, last, lock, typed } = transform;
+    const center = toPage(before.center);
+    const amount = typed ? Number.parseFloat(typed) : Number.NaN;
+    if (kind === 'move') {
+      if (lock || typed) {
+        const step = lockedMove(transform);
+        if (step) place(object, ...add(before.center, step));
+      } else {
+        const base = toPage([before.center[0], before.center[1] - reachDown(before), before.center[2]]);
+        Object.assign(object, { center: before.center });
+        slideTo(object, last.x + base.x - start.x, last.y + base.y - start.y);
+      }
+    } else if (kind === 'turn') {
+      const angleOf = (point: { x: number; y: number }) => Math.atan2(point.y - center.y, point.x - center.x);
+      let change = angleOf(start) - angleOf(last);
+      if (typed) change = Number.isFinite(amount) ? (amount * Math.PI) / 180 : 0;
+      const isLeaning = lock !== undefined && lock.axis !== 'z' && !lock.exclude;
+      // From behind, leaning goes the other way round.
+      const side = Math.sign(Math.cos(scene.camera.yaw - before.angle)) || 1;
+      object.angle = isLeaning ? before.angle : before.angle + change;
+      object.tilt = isLeaning ? before.tilt + change * (typed ? 1 : side) : before.tilt;
+      place(object, ...before.center);
+    } else {
+      const reach = (point: { x: number; y: number }) => Math.max(8, Math.hypot(point.x - center.x, point.y - center.y));
+      let factor = reach(last) / reach(start);
+      if (typed) factor = Number.isFinite(amount) && amount > 0 ? amount : 1;
+      const isBar = object.shape === 'bar';
+      object.size = clamp(before.size * factor, isBar ? MIN_THICKNESS : MIN_SIZE, MAX_SIZE);
+      if (isBar) object.halfLength = clamp((before.halfLength * object.size) / before.size, object.size * BAR_POINT, 50);
+      place(object, before.center[0], before.center[1] - reachDown(before) + reachDown(object), before.center[2]);
+    }
+    changed();
+    showAxes();
+  };
+
+  const startTransform = (kind: TransformKind, object: SceneObject, start: { x: number; y: number }, isDrag: boolean) => {
+    host.beforeTransform();
+    transform = { kind, object, before: { ...object }, start, last: start, isDrag, lock: undefined, typed: '' };
+    if (!isDrag) host.startMoving();
+    document.body.dataset.transform = '';
+    describeTransform();
+  };
+  const endTransform = (keep: boolean) => {
+    if (!transform) return;
+    const { object, before, isDrag, lock } = transform;
+    transform = undefined;
+    delete document.body.dataset.transform;
+    if (!isDrag) host.endMoving();
+    if (!keep) Object.assign(object, before);
+    if (!isDrag || lock || !keep) host.say(keep ? 'Placed.' : 'Back where it was.');
+    showAxes();
+    changed();
+  };
+
+  addEventListener('pointermove', (event) => {
+    mouse = { x: event.clientX, y: event.clientY };
+    if (!transform || transform.isDrag) return;
+    transform.last = mouse;
+    applyTransform();
+  });
+  // While an object follows the mouse, every click is about that object.
+  addEventListener(
+    'pointerdown',
+    (event) => {
+      if (!transform || transform.isDrag) return;
+      event.preventDefault();
+      event.stopPropagation();
+      endTransform(event.button !== 2);
+    },
+    true,
+  );
+  // Runs before all other shortcuts, so X can never remove an object that is being moved.
+  addEventListener(
+    'keydown',
+    (event) => {
+      if (!transform || event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const key = event.key.toLowerCase();
+      if (key in AXES) {
+        if (event.repeat) return;
+        const { lock } = transform;
+        // The same key again sets it free.
+        const isSame = lock?.axis === key && lock.exclude === event.shiftKey;
+        transform.lock = isSame ? undefined : { axis: key, exclude: event.shiftKey };
+      } else if (/^[0-9.-]$/.test(key)) {
+        transform.typed = (transform.typed + key).slice(0, 8);
+        // A number needs to know where to go.
+        if (transform.kind === 'move') transform.lock ??= { axis: 'x', exclude: false };
+      } else if (key === 'backspace') {
+        transform.typed = transform.typed.slice(0, -1);
+      } else if (key === 'enter' || key === ' ') {
+        endTransform(true);
+        return;
+      } else if (key === 'escape') {
+        endTransform(false);
+        return;
+      } else {
+        return;
+      }
+      applyTransform();
+      describeTransform();
+    },
+    true,
+  );
+  addEventListener('blur', () => endTransform(true));
+
   /** Moves one tip of a bar to a page position. The other tip stays where it is. */
   const dragTip = (bar: SceneObject, index: number, x: number, y: number) => {
     const ends = tipsOf(bar);
@@ -395,6 +608,7 @@ export function createEditor(host: EditorHost): Editor {
     onMove: (event: PointerEvent) => void,
     onClick?: () => void,
     onCancel?: () => void,
+    onEnd?: () => void,
   ) => {
     let moving = false;
     const still = start.pointerType === 'touch' ? TAP_DISTANCE : CLICK_DISTANCE;
@@ -419,6 +633,7 @@ export function createEditor(host: EditorHost): Editor {
       removeEventListener('pointercancel', end);
       stopFollowing = undefined;
       if (moving) host.endMoving();
+      onEnd?.();
     };
     stopFollowing = stop;
     addEventListener('pointermove', move);
@@ -536,10 +751,18 @@ export function createEditor(host: EditorHost): Editor {
     // Objects fill a small screen. There, only the selected one follows the finger, so there is room to look around.
     if (object && (!isTouch || object === selected)) {
       select(object);
-      const base = toPage([object.center[0], object.center[1] - reachDown(object), object.center[2]]);
-      const offsetX = base.x - event.clientX;
-      const offsetY = base.y - event.clientY;
-      follow(event, (move) => slideTo(object, move.clientX + offsetX, move.clientY + offsetY));
+      startTransform('move', object, { x: event.clientX, y: event.clientY }, true);
+      follow(
+        event,
+        (move) => {
+          if (!transform) return; // cancelled with Esc
+          transform.last = { x: move.clientX, y: move.clientY };
+          applyTransform();
+        },
+        undefined,
+        undefined,
+        () => endTransform(true),
+      );
     } else if (!object && isOnSun(ray.dir)) {
       follow(event, (move) => {
         const [x, y, z] = rayAt(move.clientX, move.clientY).dir;
@@ -562,7 +785,7 @@ export function createEditor(host: EditorHost): Editor {
   document.addEventListener('gesturestart', (event) => event.preventDefault());
 
   canvas.addEventListener('pointermove', (event) => {
-    if (event.buttons) return;
+    if (event.buttons || transform) return;
     if (isLocked()) {
       canvas.style.cursor = '';
       return;
@@ -667,12 +890,19 @@ export function createEditor(host: EditorHost): Editor {
             object = create(trayShape, material);
             refused = !object;
             select(object);
+            if (object) {
+              slideTo(object, move.clientX, move.clientY + 24);
+              startTransform('move', object, { x: move.clientX, y: move.clientY }, true);
+            }
           }
-          if (object) slideTo(object, move.clientX, move.clientY + 24);
+          if (!transform) return;
+          transform.last = { x: move.clientX, y: move.clientY };
+          applyTransform();
         },
         addInMiddle,
         // The finger is scrolling the tray after all.
         () => object && remove(object),
+        () => endTransform(true),
       );
     });
     // Pointers are handled above. A click without a pointer comes from the keyboard.
@@ -766,6 +996,7 @@ export function createEditor(host: EditorHost): Editor {
     requestAnimationFrame(fly);
   };
   addEventListener('keydown', (event) => {
+    if (selected && event.code === 'KeyS') return; // scales it
     if (isLocked() || !(event.code in flyKeys) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const isFlying = held.size > 0;
     held.add(event.code);
@@ -826,9 +1057,14 @@ export function createEditor(host: EditorHost): Editor {
       place(selected, ...add(selected.center, step));
       changed();
     } else if (event.key === 'Delete' || event.key === 'Backspace' || event.code === 'KeyX') {
-      remove(selected);
+      // A key that is still held from placing an object must not remove it.
+      if (!event.repeat) remove(selected);
+    } else if (event.code === 'KeyG') {
+      startTransform('move', selected, mouse, false);
     } else if (event.code === 'KeyR') {
-      turn(selected);
+      startTransform('turn', selected, mouse, false);
+    } else if (event.code === 'KeyS') {
+      startTransform('scale', selected, mouse, false);
     } else if (event.code === 'KeyM') {
       nextMotion(selected);
     } else if (event.code === 'KeyD' && event.shiftKey) {

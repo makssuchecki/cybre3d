@@ -42,7 +42,9 @@ Everything happens on your own device. Nothing is uploaded, and there is no acco
 | Zoom | Turn the wheel | Pinch |
 | Move an object | Drag it | Tap it, then drag |
 
-`F` looks at the selected object, `R` turns it, `Shift+D` copies it, `X` removes it. `W A S D` flies, and 1, 3 and 7 on the number pad show the front, the side and the top.
+With an object selected, `G` moves it, `R` turns it and `S` scales it with the mouse, as in Blender. Press `X`, `Y` or `Z` meanwhile to keep to one axis, or `Shift` with one of them to keep to the other two. This also works while you drag. Type a number for an exact amount, click to place the object, or press `Esc` to cancel.
+
+`F` looks at the selected object, `Shift+D` copies it, `M` changes its motion, `X` removes it. `W A S D` flies, and 1, 3 and 7 on the number pad show the front, the side and the top.
 
 ## What it will not do
 

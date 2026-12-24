@@ -121,8 +121,10 @@ async function start() {
     sceneChanged: () => {
       viewer.sceneChanged();
       markMotion();
-      history.changed();
+      // An object that still follows the mouse is one step, and only once it is placed.
+      if (document.body.dataset.transform === undefined) history.changed();
     },
+    beforeTransform: () => history.settle(),
     motionChanged: () => {
       if (hasMotion(scene)) viewer.play(true);
     },
@@ -357,7 +359,7 @@ async function start() {
   say(
     matchMedia('(pointer: coarse)').matches
       ? 'Tap an object to select it, then drag it. Use two fingers to zoom and travel.'
-      : 'Drag objects to move them. Hold the wheel to look around, add Shift to travel.',
+      : 'Drag objects to move them, with X, Y or Z along one axis. Hold the wheel to look around.',
   );
   await openLink();
   claude.connect();

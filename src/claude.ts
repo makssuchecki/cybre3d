@@ -124,7 +124,6 @@ export function createClaude(host: ClaudeHost) {
       }
     } catch (error) {
       delete document.body.dataset.claude;
-      sessionStorage.removeItem(KEY_NAME);
       host.say(error instanceof TypeError ? 'Claude is no longer connected.' : (error as Error).message);
     }
   };
