@@ -1,5 +1,6 @@
 import { MOOD_BYTES, packMood, type Mood } from './moods';
-import { LOOKS, packScene, SCENE_BYTES, type CameraView, type Look, type Scene } from './scene';
+import type { Model } from './model';
+import { LOOKS, modelsOf, packScene, SCENE_BYTES, type CameraView, type Look, type Scene, type SceneToDraw } from './scene';
 import presentCode from './shaders/present.wgsl?raw';
 import traceCode from './shaders/trace.wgsl?raw';
 import { buildMaxPyramid, TERRAIN_CELLS, TERRAIN_POINTS } from './terrain';
@@ -20,7 +21,7 @@ export interface Renderer {
   /** Changes the image size and starts again from the first sample. */
   resize(width: number, height: number): void;
   /** Changes the camera and the objects, and starts again from the first sample. */
-  setScene(view: CameraView, scene: Pick<Scene, 'objects' | 'floor'>): void;
+  setScene(view: CameraView, scene: SceneToDraw): void;
   /** Changes the light, sky and fog, and starts again from the first sample. */
   setMood(mood: Mood): void;
   /** Changes how the result is shown, from the next render() on. Another seed gives other film grain. */
@@ -90,6 +91,31 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     size: SCENE_BYTES,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
+  const createModelBuffer = (size: number) =>
+    device.createBuffer({ label: 'models', size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  let modelBuffer = createModelBuffer(32);
+  /** Where every loaded model starts, in units of four numbers. */
+  let modelPlaces = new Map<Model, number>();
+  /** Loads the models of a scene, when some are new. */
+  const loadModels = (objects: Scene['objects']) => {
+    const models = modelsOf(objects);
+    if (models.every((model) => modelPlaces.has(model))) return;
+    modelPlaces = new Map();
+    let length = 0;
+    for (const model of models) {
+      modelPlaces.set(model, length);
+      length += model.packed.length / 4;
+    }
+    modelBuffer.destroy();
+    modelBuffer = createModelBuffer(length * 16);
+    for (const [model, place] of modelPlaces) {
+      // The places inside a model count from its start.
+      const packed = model.packed.slice();
+      for (let node = 0; node < model.treeLength; node += 2) packed[4 * node + 3]! += place;
+      device.queue.writeBuffer(modelBuffer, place * 16, packed);
+    }
+    if (target) target.trace = createTraceGroup(target.accum);
+  };
   const terrainUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
   const heightTexture = device.createTexture({
     label: 'terrain heights',
@@ -112,11 +138,26 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
 
   let samples = 0;
   let nextRow = 0; // of the sample in progress
+  let pixelsPerJob = MAX_PIXELS_PER_JOB;
   const startAgain = () => {
     samples = 0;
     nextRow = 0;
   };
   let target: { accum: GPUBuffer; trace: GPUBindGroup; present: GPUBindGroup } | undefined;
+
+  const createTraceGroup = (accum: GPUBuffer) =>
+    device.createBindGroup({
+      layout: tracePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: frameBuffer } },
+        { binding: 1, resource: { buffer: accum } },
+        { binding: 2, resource: { buffer: moodBuffer } },
+        { binding: 3, resource: heightTexture.createView() },
+        { binding: 4, resource: maxHeightTexture.createView() },
+        { binding: 5, resource: { buffer: sceneBuffer } },
+        { binding: 6, resource: { buffer: modelBuffer } },
+      ],
+    });
 
   return {
     device,
@@ -149,23 +190,18 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
       ];
       target = {
         accum,
-        trace: device.createBindGroup({
-          layout: tracePipeline.getBindGroupLayout(0),
-          entries: [
-            ...entries,
-            { binding: 2, resource: { buffer: moodBuffer } },
-            { binding: 3, resource: heightTexture.createView() },
-            { binding: 4, resource: maxHeightTexture.createView() },
-            { binding: 5, resource: { buffer: sceneBuffer } },
-          ],
-        }),
+        trace: createTraceGroup(accum),
         present: device.createBindGroup({ layout: presentPipeline.getBindGroupLayout(0), entries }),
       };
       startAgain();
     },
 
     setScene(view, scene) {
-      device.queue.writeBuffer(sceneBuffer, 0, packScene(view, scene));
+      // Objects that are cut or joined take many times longer, so the jobs get smaller.
+      const partners = scene.objects.filter(({ cut, group }) => cut || group !== null).length;
+      pixelsPerJob = MAX_PIXELS_PER_JOB / (1 + partners);
+      loadModels(scene.objects);
+      device.queue.writeBuffer(sceneBuffer, 0, packScene(view, scene, (model) => modelPlaces.get(model)!));
       startAgain();
     },
 
@@ -189,7 +225,7 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     render(rows, sampleLimit) {
       if (!target) throw new Error('Call resize() before render().');
       const { width, height } = canvas;
-      const rowsPerJob = Math.max(1, Math.floor(MAX_PIXELS_PER_JOB / width / WORKGROUP_SIZE)) * WORKGROUP_SIZE;
+      const rowsPerJob = Math.max(1, Math.floor(pixelsPerJob / width / WORKGROUP_SIZE)) * WORKGROUP_SIZE;
       let left = samples === 0 ? Math.max(rows, height - nextRow) : rows;
       let traced = 0;
 

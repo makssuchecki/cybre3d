@@ -1,13 +1,17 @@
+import type { Brush } from './brush';
 import type { Mood } from './moods';
 import {
   add,
   BAR_POINT,
+  BASIC_SHAPES,
   canBeColored,
   dot,
   isOnFloor,
+  isTouching,
   lowestHeight,
   MATERIALS,
   MAX_OBJECTS,
+  modelsOf,
   MOTIONS,
   normalize,
   pickObject,
@@ -15,7 +19,6 @@ import {
   rayThrough,
   reachDown,
   scale,
-  SHAPES,
   tipsOf,
   viewFrom,
   WATER_LEVEL,
@@ -29,6 +32,7 @@ import {
   type Shape,
   type Vec3,
 } from './scene';
+import { MAX_MODELS, type Model } from './model';
 import { thumbnail } from './thumbnails';
 
 const MATERIAL_NAMES: Record<ObjectMaterial, string> = {
@@ -52,6 +56,7 @@ const SHAPE_NAMES: Record<Shape, string> = {
   pyramid: 'pyramid',
   gem: 'gem',
   ring: 'ring',
+  model: 'model',
 };
 /** What the buttons show, drawn on 24 by 24. */
 const SHAPE_ICONS: Record<Shape, string> = {
@@ -63,6 +68,7 @@ const SHAPE_ICONS: Record<Shape, string> = {
   pyramid: 'M12 3 22 17l-8 5L2 17zM12 3l2 19',
   gem: 'M12 2 21 12 12 22 3 12zM3 12l7 2.500L21 12M12 2l-2 12.500L12 22',
   ring: 'M12 2a10 10 0 1 0 .01 0zM12 8a4 4 0 1 1-.01 0z',
+  model: '',
 };
 /** The colour that the picker starts with for a material that still has its own. */
 const OWN_COLORS: Partial<Record<ObjectMaterial, string>> = {
@@ -107,12 +113,19 @@ const WORLD = { minX: -50, maxX: 50, maxY: 30, minZ: -100, maxZ: 25 };
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
+interface Snapshot {
+  object: SceneObject;
+  before: SceneObject;
+}
+
 type TransformKind = 'move' | 'turn' | 'scale';
 /** An object that follows the mouse until it is dropped. */
 interface Transform {
   kind: TransformKind;
   object: SceneObject;
+  /** The object and everything joined to it, as they were. */
   before: SceneObject;
+  family: Snapshot[];
   start: { x: number; y: number };
   last: { x: number; y: number };
   /** Started by dragging, so it ends with the mouse button. */
@@ -140,6 +153,8 @@ export interface EditorHost {
   groundHeight(x: number, z: number): number;
   /** Call when an object got another motion, to show it. */
   motionChanged(): void;
+  /** Takes over the pointer while it is open. */
+  brush: Brush;
   say(message: string): void;
 }
 
@@ -149,6 +164,8 @@ export interface Editor {
   layout(): void;
   keepAboveGround(): void;
   deselect(): void;
+  /** Puts a model from a file into the scene. */
+  addModel(model: Model): void;
   /** Call after replacing the whole scene. */
   sceneReplaced(): void;
 }
@@ -202,7 +219,7 @@ export function createEditor(host: EditorHost): Editor {
   const placeMenu = (x: number, y: number, radius: number, shape: Shape, material: ObjectMaterial) => {
     for (const [each, button] of materialButtons) {
       button.setAttribute('aria-pressed', String(each === material));
-      const source = thumbnail(shape, each);
+      const source = thumbnail(shape === 'model' ? 'sphere' : shape, each);
       const image = button.querySelector('img')!;
       if (!image.src.endsWith(source)) image.src = source;
     }
@@ -255,6 +272,8 @@ export function createEditor(host: EditorHost): Editor {
     stem.setAttribute('y2', String(knob));
     lift.setAttribute('transform', `translate(${center.x} ${knob})`);
     element('#motion').setAttribute('aria-pressed', String(selected.motion !== 'still'));
+    element('#cut').setAttribute('aria-pressed', String(selected.cut));
+    element('#join').setAttribute('aria-pressed', String(selected.group !== null));
     colorInput.parentElement!.hidden = !canBeColored(selected.material);
     colorInput.value = selected.color ?? OWN_COLORS[selected.material] ?? '#ffffff';
     colorInput.parentElement!.style.setProperty('--picked', colorInput.value);
@@ -309,12 +328,88 @@ export function createEditor(host: EditorHost): Editor {
     object.center = [x, Math.max(lowestHeight(object, scene.floor), y), z];
   };
 
-  const isFull = () => {
-    if (scene.objects.length < MAX_OBJECTS) return false;
-    host.say(`The scene is full. Remove one of the ${MAX_OBJECTS} objects first.`);
+  // Joined objects
+
+  const familyOf = (object: SceneObject): SceneObject[] =>
+    object.group === null ? [object] : scene.objects.filter(({ group }) => group === object.group);
+  const remember = (objects: SceneObject[]): Snapshot[] => objects.map((object) => ({ object, before: { ...object } }));
+  /** Lifts them together until none is too low. Joined ones that cut may sink into the floor. */
+  const settle = (objects: SceneObject[]) => {
+    const bodies = objects.filter(({ cut }) => !cut);
+    const missing = (bodies.length > 0 ? bodies : objects).map((each) => lowestHeight(each, scene.floor) - each.center[1]);
+    const lift = Math.max(0, ...missing);
+    if (lift > 0) for (const each of objects) each.center = add(each.center, [0, lift, 0]);
+  };
+  const moveFamily = (family: Snapshot[], step: Vec3) => {
+    for (const { object, before } of family) object.center = add(before.center, step);
+    settle(family.map(({ object }) => object));
+  };
+  const turnFamily = (family: Snapshot[], around: Vec3, angle: number) => {
+    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    for (const { object, before } of family) {
+      const x = before.center[0] - around[0];
+      const z = before.center[2] - around[2];
+      object.center = [around[0] + cos * x + sin * z, before.center[1], around[2] + cos * z - sin * x];
+      object.angle = before.angle + angle;
+    }
+  };
+  /** Keeps the object's lowest point where it is. */
+  const scaleFamily = (family: Snapshot[], main: SceneObject, wanted: number) => {
+    const low = Math.max(...family.map(({ before }) => (before.shape === 'bar' ? MIN_THICKNESS : MIN_SIZE) / before.size));
+    const high = Math.min(...family.map(({ before }) => MAX_SIZE / before.size));
+    const factor = clamp(wanted, Math.min(1, low), Math.max(1, high));
+    const from: Vec3 = [main.center[0], main.center[1] - reachDown(main), main.center[2]];
+    for (const { object, before } of family) {
+      object.size = before.size * factor;
+      object.halfLength = Math.max(object.size * BAR_POINT, Math.min(50, before.halfLength * factor));
+      object.center = add(from, scale(add(before.center, scale(from, -1)), factor));
+    }
+    settle(family.map(({ object }) => object));
+  };
+  const freeGroup = () => {
+    let group = 1;
+    while (scene.objects.some((object) => object.group === group)) group++;
+    return group;
+  };
+  /** Joins an object with everything it touches, or takes a joined one apart. */
+  const join = (object: SceneObject) => {
+    if (object.group !== null) {
+      for (const each of familyOf(object)) each.group = null;
+      host.say('Taken apart.');
+    } else {
+      const family = new Set([object]);
+      // Grows while something touches it.
+      for (const member of family) {
+        for (const other of scene.objects) {
+          if (!family.has(other) && isTouching(member, other)) for (const each of familyOf(other)) family.add(each);
+        }
+      }
+      if (family.size === 1) {
+        host.say('Nothing to join. Move it into another object first.');
+        return;
+      }
+      const group = freeGroup();
+      for (const each of family) each.group = group;
+      host.say(`${family.size} objects joined. They move together now.`);
+    }
+    changed();
+  };
+  const toggleCut = (object: SceneObject) => {
+    object.cut = !object.cut;
+    if (!object.cut) settle(familyOf(object));
+    const isUsed = scene.objects.some((other) => other !== object && !other.cut && isTouching(object, other));
+    if (!object.cut) host.say('It is solid again.');
+    else if (isUsed) host.say('It cuts a hole now. Drag the hole to move it.');
+    else host.say('It cuts a hole into whatever you move it into.');
+    changed();
+  };
+
+  const isFull = (count = 1) => {
+    if (scene.objects.length + count <= MAX_OBJECTS) return false;
+    host.say(`There is no room. A scene holds ${MAX_OBJECTS} objects.`);
     return true;
   };
-  const create = (shape: Shape, material: ObjectMaterial): SceneObject | undefined => {
+  const create = (shape: Shape, material: ObjectMaterial, model?: Model): SceneObject | undefined => {
     if (isFull()) return undefined;
     const isBar = shape === 'bar';
     const object: SceneObject = {
@@ -327,40 +422,77 @@ export function createEditor(host: EditorHost): Editor {
       halfLength: 1,
       color: null,
       motion: 'still',
+      cut: false,
+      group: null,
+      ...(model && { model, size: 1 }),
     };
     place(object, 0, 0, 0);
     slideTo(object, canvas.clientWidth / 2, canvas.clientHeight * 0.62);
     scene.objects.push(object);
     return object;
   };
+  /** Moves a new object to where it touches no other and hides behind none, if there is such a place nearby. */
+  const moveToFreeSpot = (object: SceneObject) => {
+    const [x, , z] = object.center;
+    const { position } = view();
+    const isFree = (spot: Vec3) =>
+      scene.objects.every((other) => {
+        if (other === object) return true;
+        const room = other.size + object.size;
+        const away = Math.hypot(other.center[0] - spot[0], other.center[2] - spot[2]);
+        // How far the other one is beside the line from the camera.
+        const line = normalize([spot[0] - position[0], 0, spot[2] - position[2]]);
+        const toOther: Vec3 = [other.center[0] - position[0], 0, other.center[2] - position[2]];
+        const along = dot(toOther, line);
+        const beside = Math.sqrt(Math.max(0, dot(toOther, toOther) - along * along));
+        const isInFront = along < Math.hypot(spot[0] - position[0], spot[2] - position[2]);
+        return away > room && (!isInFront || beside > 0.6 * room);
+      });
+    for (let reach = 0; reach < 5; reach += 0.5) {
+      for (let step = 0; step < 16; step++) {
+        const angle = scene.camera.yaw + (step * Math.PI) / 8;
+        const spot: Vec3 = [x + Math.sin(angle) * reach, 0, z + Math.cos(angle) * reach];
+        const isBeyondFloor = scene.floor !== null && Math.max(Math.abs(spot[0]), Math.abs(spot[2])) > 2.5;
+        const { x: pageX, y: pageY, depth } = toPage(spot);
+        const isVisible = depth > 2 && pageX > 160 && pageX < canvas.clientWidth - 160 && pageY < canvas.clientHeight * 0.85;
+        if (isBeyondFloor || !isVisible || !isFree(spot)) continue;
+        place(object, spot[0], object.center[1], spot[2]);
+        return;
+      }
+    }
+  };
   const setFloor = (floor: ObjectMaterial | null) => {
     if (floor) floorMaterial = floor;
     else floorSpot = undefined;
     scene.floor = floor;
-    for (const object of scene.objects) place(object, ...object.center); // up onto the floor
+    for (const object of scene.objects) settle(familyOf(object)); // up onto the floor
     changed();
   };
   const duplicate = (object: SceneObject) => {
-    if (isFull()) return;
-    const copy = { ...object };
-    const { right } = view();
-    place(copy, ...add(object.center, scale(normalize(right), object.size * 2.2)));
-    scene.objects.push(copy);
-    select(copy);
+    const family = familyOf(object);
+    if (isFull(family.length)) return;
+    const group = object.group === null ? null : freeGroup();
+    const step = scale(normalize(view().right), 2.2 * Math.max(...family.map(({ size }) => size)));
+    const copies = family.map((each) => ({ ...each, group, center: add(each.center, step) }));
+    settle(copies);
+    scene.objects.push(...copies);
+    select(copies[family.indexOf(object)]);
     changed();
   };
   const turn = (object: SceneObject) => {
-    object.angle = (object.angle + TURN_STEP) % (2 * Math.PI);
+    turnFamily(remember(familyOf(object)), object.center, TURN_STEP);
     changed();
   };
   const nextMotion = (object: SceneObject) => {
-    object.motion = MOTIONS[(MOTIONS.indexOf(object.motion) + 1) % MOTIONS.length]!;
+    const next = MOTIONS[(MOTIONS.indexOf(object.motion) + 1) % MOTIONS.length]!;
+    for (const each of familyOf(object)) each.motion = next;
     changed();
     host.motionChanged();
     host.say(MOTION_NAMES[object.motion]);
   };
   const remove = (object: SceneObject) => {
-    scene.objects.splice(scene.objects.indexOf(object), 1);
+    const family = familyOf(object);
+    scene.objects = scene.objects.filter((each) => !family.includes(each));
     select(undefined);
     changed();
   };
@@ -372,7 +504,6 @@ export function createEditor(host: EditorHost): Editor {
     if (!(distance > NEAREST_DRAG && distance < FARTHEST_DRAG)) return; // above the horizon, too close or too far
     const point = add(ray.origin, scale(ray.dir, distance));
     place(object, point[0], object.center[1], point[2]);
-    changed();
   };
 
   // Moving, turning and scaling with the keyboard, as in Blender
@@ -459,36 +590,38 @@ export function createEditor(host: EditorHost): Editor {
 
   const applyTransform = () => {
     if (!transform) return;
-    const { kind, object, before, start, last, lock, typed } = transform;
+    const { kind, object, before, family, start, last, lock, typed } = transform;
     const center = toPage(before.center);
     const amount = typed ? Number.parseFloat(typed) : Number.NaN;
     if (kind === 'move') {
       if (lock || typed) {
         const step = lockedMove(transform);
-        if (step) place(object, ...add(before.center, step));
+        if (step) moveFamily(family, step);
       } else {
         const base = toPage([before.center[0], before.center[1] - reachDown(before), before.center[2]]);
         Object.assign(object, { center: before.center });
         slideTo(object, last.x + base.x - start.x, last.y + base.y - start.y);
+        moveFamily(family, add(object.center, scale(before.center, -1)));
       }
     } else if (kind === 'turn') {
       const angleOf = (point: { x: number; y: number }) => Math.atan2(point.y - center.y, point.x - center.x);
       let change = angleOf(start) - angleOf(last);
       if (typed) change = Number.isFinite(amount) ? (amount * Math.PI) / 180 : 0;
       const isLeaning = lock !== undefined && lock.axis !== 'z' && !lock.exclude;
+      if (isLeaning && family.length > 1) {
+        host.say('Joined objects only turn around Z. Take them apart to lean one of them.');
+        return;
+      }
       // From behind, leaning goes the other way round.
       const side = Math.sign(Math.cos(scene.camera.yaw - before.angle)) || 1;
-      object.angle = isLeaning ? before.angle : before.angle + change;
       object.tilt = isLeaning ? before.tilt + change * (typed ? 1 : side) : before.tilt;
-      place(object, ...before.center);
+      turnFamily(family, before.center, isLeaning ? 0 : change);
+      settle(family.map((each) => each.object));
     } else {
       const reach = (point: { x: number; y: number }) => Math.max(8, Math.hypot(point.x - center.x, point.y - center.y));
       let factor = reach(last) / reach(start);
       if (typed) factor = Number.isFinite(amount) && amount > 0 ? amount : 1;
-      const isBar = object.shape === 'bar';
-      object.size = clamp(before.size * factor, isBar ? MIN_THICKNESS : MIN_SIZE, MAX_SIZE);
-      if (isBar) object.halfLength = clamp((before.halfLength * object.size) / before.size, object.size * BAR_POINT, 50);
-      place(object, before.center[0], before.center[1] - reachDown(before) + reachDown(object), before.center[2]);
+      scaleFamily(family, before, factor);
     }
     changed();
     showAxes();
@@ -496,18 +629,19 @@ export function createEditor(host: EditorHost): Editor {
 
   const startTransform = (kind: TransformKind, object: SceneObject, start: { x: number; y: number }, isDrag: boolean) => {
     host.beforeTransform();
-    transform = { kind, object, before: { ...object }, start, last: start, isDrag, lock: undefined, typed: '' };
+    const family = remember(familyOf(object));
+    transform = { kind, object, before: { ...object }, family, start, last: start, isDrag, lock: undefined, typed: '' };
     if (!isDrag) host.startMoving();
     document.body.dataset.transform = '';
     describeTransform();
   };
   const endTransform = (keep: boolean) => {
     if (!transform) return;
-    const { object, before, isDrag, lock } = transform;
+    const { family, isDrag, lock } = transform;
     transform = undefined;
     delete document.body.dataset.transform;
     if (!isDrag) host.endMoving();
-    if (!keep) Object.assign(object, before);
+    if (!keep) for (const { object, before } of family) Object.assign(object, before);
     if (!isDrag || lock || !keep) host.say(keep ? 'Placed.' : 'Back where it was.');
     showAxes();
     changed();
@@ -746,6 +880,18 @@ export function createEditor(host: EditorHost): Editor {
       if (fingers.size > 1) return;
     }
     const ray = rayAt(event.clientX, event.clientY);
+    if (host.brush.isOpen) {
+      if (!host.brush.start(ray, isTouch)) {
+        orbit(event);
+        return;
+      }
+      host.startMoving();
+      follow(event, (move) => host.brush.move(rayAt(move.clientX, move.clientY)), undefined, undefined, () => {
+        host.brush.end();
+        host.endMoving();
+      });
+      return;
+    }
     const object = pickAt(event.clientX, event.clientY, isTouch);
 
     // Objects fill a small screen. There, only the selected one follows the finger, so there is room to look around.
@@ -786,6 +932,11 @@ export function createEditor(host: EditorHost): Editor {
 
   canvas.addEventListener('pointermove', (event) => {
     if (event.buttons || transform) return;
+    if (host.brush.isOpen) {
+      canvas.style.cursor = 'crosshair';
+      host.brush.hover(rayAt(event.clientX, event.clientY));
+      return;
+    }
     if (isLocked()) {
       canvas.style.cursor = '';
       return;
@@ -818,10 +969,10 @@ export function createEditor(host: EditorHost): Editor {
   lift.addEventListener('pointerdown', (event) => {
     const object = selected;
     if (event.button !== 0 || !object) return;
-    const [x, y, z] = object.center;
+    const family = remember(familyOf(object));
     const perPixel = pixelSize(toPage(object.center).depth);
     follow(event, (move) => {
-      place(object, x, y + (event.clientY - move.clientY) * perPixel, z);
+      moveFamily(family, [0, (event.clientY - move.clientY) * perPixel, 0]);
       changed();
     });
   });
@@ -839,14 +990,14 @@ export function createEditor(host: EditorHost): Editor {
 
   const resize = (factor: number) => {
     if (!selected) return;
-    const bottom = selected.center[1] - reachDown(selected);
-    if (selected.shape === 'bar') {
+    if (selected.shape === 'bar' && selected.group === null) {
+      const bottom = selected.center[1] - reachDown(selected);
       // Only thicker or thinner. The tips set the length.
       selected.size = clamp(selected.size * factor, MIN_THICKNESS, selected.halfLength / (2 * BAR_POINT));
+      place(selected, selected.center[0], bottom + reachDown(selected), selected.center[2]);
     } else {
-      selected.size = clamp(selected.size * factor, MIN_SIZE, MAX_SIZE);
+      scaleFamily(remember(familyOf(selected)), { ...selected }, factor);
     }
-    place(selected, selected.center[0], bottom + reachDown(selected), selected.center[2]);
     changed();
   };
 
@@ -912,7 +1063,7 @@ export function createEditor(host: EditorHost): Editor {
     trayButtons.set(material, button);
     tray.append(button);
   }
-  for (const shape of SHAPES) {
+  for (const shape of BASIC_SHAPES) {
     const button = document.createElement('button');
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -958,6 +1109,8 @@ export function createEditor(host: EditorHost): Editor {
   element('#larger').addEventListener('click', () => resize(SIZE_STEP));
   element('#turn').addEventListener('click', () => selected && turn(selected));
   element('#motion').addEventListener('click', () => selected && nextMotion(selected));
+  element('#cut').addEventListener('click', () => selected && toggleCut(selected));
+  element('#join').addEventListener('click', () => selected && join(selected));
   element('#duplicate').addEventListener('click', () => selected && duplicate(selected));
   element('#deselect').addEventListener('click', () => select(undefined));
   colorInput.addEventListener('input', () => {
@@ -1054,7 +1207,7 @@ export function createEditor(host: EditorHost): Editor {
     };
     const step = steps[event.key];
     if (step) {
-      place(selected, ...add(selected.center, step));
+      moveFamily(remember(familyOf(selected)), step);
       changed();
     } else if (event.key === 'Delete' || event.key === 'Backspace' || event.code === 'KeyX') {
       // A key that is still held from placing an object must not remove it.
@@ -1065,6 +1218,10 @@ export function createEditor(host: EditorHost): Editor {
       startTransform('turn', selected, mouse, false);
     } else if (event.code === 'KeyS') {
       startTransform('scale', selected, mouse, false);
+    } else if (event.code === 'KeyC') {
+      toggleCut(selected);
+    } else if (event.code === 'KeyJ') {
+      join(selected);
     } else if (event.code === 'KeyM') {
       nextMotion(selected);
     } else if (event.code === 'KeyD' && event.shiftKey) {
@@ -1081,6 +1238,17 @@ export function createEditor(host: EditorHost): Editor {
   return {
     layout,
     deselect: () => select(undefined),
+    addModel(model) {
+      if (new Set(modelsOf(scene.objects)).size >= MAX_MODELS) {
+        throw new Error(`the scene already has ${MAX_MODELS} models`);
+      }
+      const object = create('model', 'gold', model);
+      if (!object) return;
+      moveToFreeSpot(object);
+      select(object);
+      changed();
+      host.say(`${model.name}, made of ${(model.corners.length / 9).toLocaleString('en')} triangles.`);
+    },
     sceneReplaced: () => {
       select(undefined);
       resetView.hidden = true;

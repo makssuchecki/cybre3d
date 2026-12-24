@@ -16,22 +16,25 @@ The look came from technical limits, so CYBRE3D rebuilds the limits instead of p
 
 - Whitted-style raytracing: hard shadows, perfect reflections and refractions, no global illumination
 - Procedural materials: chrome, glass, checkerboard, marble, "alien"
-- Fractal terrain from heightmaps
+- Fractal terrain: mountains, islands, dunes, canyons, craters and ice
 - Infinite ground and water planes
-- Gradient skies, sun and moon, distance fog and haze
+- Gradient skies, sun and moon, clouds, distance fog and haze
 
 ## What you can do
 
 1. Start from a ready scene, a random one, or your own
 2. Drag in spheres, cubes, cones, rings and other shapes made of chrome, gold, glass, marble, lava and more
 3. Pick a sky, then grab the sun and move it
-4. Grow new fractal mountains, or make them from any picture
-5. Render an album cover, a wallpaper or a story, and save it as a PNG
-6. Let objects spin, float or circle, and save a looping video
-7. Show it all in 256 colours, on film or on an old tube screen
-8. Share the scene as a link, or save it to a file and go on later
+4. Choose the land: mountains, islands, hills, dunes, a canyon, craters, ice, or nothing but a flat plain. Shape it with a brush, or make it from any picture
+5. Cut holes into objects with other objects, or join several into one
+6. Render an album cover, a wallpaper or a story, and save it as a PNG
+7. Let objects spin, float or circle, and save a looping video
+8. Show it all in 256 colours, on film or on an old tube screen
+9. Add your own 3D models: open an OBJ, STL or GLB file, or drop it on the page
+10. Share the scene as a link, save it to a file, or add it to the [community gallery](community/README.md)
+11. Describe a scene and let [your own Claude](docs/claude.md) build it
 
-Everything happens on your own device. Nothing is uploaded, and there is no account and no tracking.
+Everything happens on your own device. Nothing is uploaded, and there is no account and no tracking. Saved pictures and videos carry the name and address of CYBRE3D, and nothing about you or your scene. The small signature in the corner can be switched off before rendering.
 
 ### Getting around
 
@@ -44,11 +47,13 @@ Everything happens on your own device. Nothing is uploaded, and there is no acco
 
 With an object selected, `G` moves it, `R` turns it and `S` scales it with the mouse, as in Blender. Press `X`, `Y` or `Z` meanwhile to keep to one axis, or `Shift` with one of them to keep to the other two. This also works while you drag. Type a number for an exact amount, click to place the object, or press `Esc` to cancel.
 
-`F` looks at the selected object, `Shift+D` copies it, `M` changes its motion, `X` removes it. `W A S D` flies, and 1, 3 and 7 on the number pad show the front, the side and the top.
+`F` looks at the selected object, `Shift+D` copies it, `M` changes its motion, `X` removes it. `C` turns it into a hole in whatever it touches, and `J` joins it with what it touches or takes them apart. `W A S D` flies, and 1, 3 and 7 on the number pad show the front, the side and the top.
+
+`B` opens the brush for the land. Hold it on the land to raise it, with `Shift` to lower it. `[` and `]` change its size.
 
 ## What it will not do
 
-- **Mesh modelling.** No polygons, no NURBS. Blender already exists.
+- **Mesh modelling.** You can open models, but not edit their polygons. Blender already exists.
 - **Realism.** No PBR, no global illumination.
 - **A timeline.** Animations are simple loops, without keyframes.
 

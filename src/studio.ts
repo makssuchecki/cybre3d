@@ -1,4 +1,5 @@
 import { hasMotion } from './motion';
+import { markPng } from './origin';
 import type { CameraMotion, Look, Scene } from './scene';
 import { createVideoWriter } from './video';
 import type { Size, Viewer } from './viewer';
@@ -78,6 +79,11 @@ export function download(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
+/** On these a download only reaches the Files app. Photos can be reached through the share sheet. iPads call themselves a Mac. */
+const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const canShareFile = (file: File) =>
+  matchMedia('(pointer: coarse)').matches && 'canShare' in navigator && navigator.canShare({ files: [file] });
+
 function sign(picture: HTMLCanvasElement) {
   const context = picture.getContext('2d')!;
   const size = Math.round(Math.min(picture.width, picture.height) * 0.018);
@@ -115,6 +121,48 @@ export function createStudio(
   const signature = element<HTMLInputElement>('#signature');
   const progress = element<HTMLProgressElement>('progress');
   const note = element<HTMLElement>('#studio-note');
+
+  const result = element<HTMLElement>('#result');
+  const share = element<HTMLButtonElement>('#share-result');
+  const keep = element<HTMLButtonElement>('#keep-result');
+  /** The last picture or video, until something else is chosen. */
+  let finished: File | undefined;
+
+  /** Hands over the file. Sharing needs a fresh tap, so after a long render it waits for one. */
+  const deliver = (file: File) => {
+    finished = file;
+    const isShareable = canShareFile(file);
+    result.hidden = !isShareable;
+    // After the last words are in place.
+    if (isShareable) requestAnimationFrame(() => result.scrollIntoView({ block: 'center' }));
+    if (isShareable && isAppleTouch) {
+      const action = file.type.startsWith('video') ? 'Save Video' : 'Save Image';
+      share.textContent = 'Save to Photos';
+      keep.hidden = false;
+      note.textContent = `Ready. Tap Save to Photos, then ${action}.`;
+      return;
+    }
+    share.textContent = 'Share';
+    keep.hidden = true;
+    download(file, file.name);
+    note.textContent = `Saved as ${file.name}`;
+  };
+  share.addEventListener('click', async () => {
+    if (!finished) return;
+    try {
+      // Only the file: with a text next to it, the sheet may not offer to save.
+      await navigator.share({ files: [finished] });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return; // changed their mind
+      note.textContent = 'Sharing did not work here. Save it as a file instead.';
+      keep.hidden = false;
+    }
+  });
+  keep.addEventListener('click', () => {
+    if (!finished) return;
+    download(finished, finished.name);
+    note.textContent = `Saved as ${finished.name}`;
+  });
 
   let isRendering = false;
   let isCancelled = false;
@@ -268,6 +316,8 @@ export function createStudio(
       if (done > 0.03) note.textContent = `Rendering, ${roughTime((seconds / done) * (1 - done))} left.`;
     };
     isCancelled = false;
+    finished = undefined;
+    result.hidden = true;
     setRendering(true);
     viewer.pause();
     note.textContent = 'Rendering…';
@@ -294,8 +344,8 @@ export function createStudio(
       if (video.writer) blob = await video.writer.finish();
       if (!blob) throw new Error('The browser could not make a PNG of this size. Try a smaller one.');
       const file = `cybre3d-${name.toLowerCase().replace(' ', '-')}-${width}x${height}.${isVideo ? 'mp4' : 'png'}`;
-      download(blob, file);
-      note.textContent = `Saved as ${file}`;
+      if (!isVideo) blob = markPng(blob);
+      deliver(new File([blob], file, { type: isVideo ? 'video/mp4' : 'image/png' }));
     } catch (error) {
       video.writer?.cancel();
       note.textContent = error instanceof Error ? error.message : String(error);
@@ -326,6 +376,8 @@ export function createStudio(
       if (isRendering) return false;
       delete document.body.dataset.studio;
       panel.hidden = true;
+      result.hidden = true;
+      finished = undefined;
       viewer.pause();
       viewer.setProportions(undefined);
       return true;

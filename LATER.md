@@ -5,8 +5,6 @@ Ideas that are not in the first version. Before anything moves from here into th
 ## After v0.1, roughly in this order
 
 - Open preset format, so artists can contribute materials, skies and scenes
-- Cloud plane
-- Simple boolean operations
 - Full material editor
 - WebGL2 fallback for browsers without WebGPU
 

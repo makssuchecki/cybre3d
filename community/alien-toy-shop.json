@@ -1,0 +1,103 @@
+{
+  "name": "Alien toy shop",
+  "author": "CYBRE3D",
+  "format": "cybre3d-scene",
+  "version": 1,
+  "camera": {
+    "target": [
+      0,
+      0.9,
+      0
+    ],
+    "yaw": -0.35,
+    "pitch": 0.2,
+    "distance": 7.6
+  },
+  "floor": "checker",
+  "look": "crt",
+  "objects": [
+    {
+      "shape": "cone",
+      "material": "red",
+      "center": [
+        -1.8,
+        0.71,
+        0.3
+      ],
+      "size": 0.7,
+      "angle": 0,
+      "tilt": 0,
+      "color": "#ff4fa0"
+    },
+    {
+      "shape": "cylinder",
+      "material": "red",
+      "center": [
+        -0.5,
+        0.61,
+        -1.2
+      ],
+      "size": 0.6,
+      "angle": 0,
+      "tilt": 0,
+      "color": "#38d6c4"
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [
+        0.3,
+        0.86,
+        0.6
+      ],
+      "size": 0.85,
+      "angle": 0,
+      "tilt": 0
+    },
+    {
+      "shape": "cube",
+      "material": "red",
+      "center": [
+        1.9,
+        0.56,
+        -0.4
+      ],
+      "size": 0.55,
+      "angle": 0.5,
+      "tilt": 0,
+      "color": "#ffd23f"
+    },
+    {
+      "shape": "pyramid",
+      "material": "glass",
+      "center": [
+        1.6,
+        0.51,
+        1.6
+      ],
+      "size": 0.5,
+      "angle": 0.3,
+      "tilt": 0
+    },
+    {
+      "shape": "ring",
+      "material": "gold",
+      "center": [
+        -1.1,
+        0.56,
+        1.7
+      ],
+      "size": 0.55,
+      "angle": 0.7,
+      "tilt": 0
+    }
+  ],
+  "sky": "alien",
+  "mountains": {
+    "seed": 6
+  },
+  "motion": {
+    "camera": "sway",
+    "seconds": 6
+  }
+}

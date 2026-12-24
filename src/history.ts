@@ -10,9 +10,12 @@ interface Step {
   camera?: Camera;
 }
 
-/** Everything that undo brings back. The picture of the mountains is compared by reference, because it is large. */
+/** Everything that undo brings back. Large things, such as the picture of the mountains, are compared by reference. */
 const isSame = (a: Scene, b: Scene) =>
   a.mountains === b.mountains &&
+  a.shaping === b.shaping &&
+  a.land === b.land &&
+  a.clouds === b.clouds &&
   a.sky === b.sky &&
   a.floor === b.floor &&
   a.look === b.look &&

@@ -20,6 +20,9 @@ export async function linkFrom(scene: Scene): Promise<string> {
   if (scene.mountains && 'picture' in scene.mountains) {
     throw new Error('Mountains from a picture do not fit in a link. Save the scene as a file instead');
   }
+  if (scene.objects.some(({ model }) => model)) {
+    throw new Error('Models from files do not fit in a link. Save the scene as a file instead');
+  }
   const short = JSON.stringify(JSON.parse(writeScene(scene)), (_, value: unknown) =>
     typeof value === 'number' ? Math.round(value * 1000) / 1000 : value,
   );

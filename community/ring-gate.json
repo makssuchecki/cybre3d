@@ -1,0 +1,78 @@
+{
+  "name": "Ring gate",
+  "author": "CYBRE3D",
+  "format": "cybre3d-scene",
+  "version": 1,
+  "camera": {
+    "target": [
+      0,
+      1.9,
+      0
+    ],
+    "yaw": 0.25,
+    "pitch": 0.06,
+    "distance": 9
+  },
+  "floor": null,
+  "objects": [
+    {
+      "shape": "ring",
+      "material": "gold",
+      "center": [
+        0,
+        1.9,
+        0
+      ],
+      "size": 2.3,
+      "angle": 0.1,
+      "tilt": 0
+    },
+    {
+      "shape": "gem",
+      "material": "glass",
+      "center": [
+        0,
+        1.9,
+        0
+      ],
+      "size": 0.8,
+      "angle": 0.5,
+      "tilt": 0,
+      "motion": "spin"
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [
+        -3.4,
+        0.1,
+        1.2
+      ],
+      "size": 0.5,
+      "angle": 0,
+      "tilt": 0,
+      "motion": "float"
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [
+        3.3,
+        0.3,
+        -0.8
+      ],
+      "size": 0.7,
+      "angle": 0,
+      "tilt": 0,
+      "motion": "float"
+    }
+  ],
+  "sky": "dream",
+  "mountains": {
+    "seed": 21
+  },
+  "motion": {
+    "camera": "sway",
+    "seconds": 6
+  }
+}

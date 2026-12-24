@@ -11,4 +11,8 @@ How to make a good one:
 - A camera with target [0, 1.2, 0], pitch 0.1 to 0.3 and distance 7 to 9 shows the whole floor and the sky.
 - Skies by name: day, sunset, night, fog, alien, dream.
 - Several bars whose tips meet draw signs and letters.
+- "land" changes the whole place: mountains and islands stand in water, hills, dunes, canyon, craters and ice reach up to the horizon. "mountains": null makes it flat. Dunes go well with sunset, craters with night.
+- "shaping" raises the land at a place, for example [0, -45, 8, 10] for one peak behind the scene. It works for z from -80 to -24 and x from -30 to 30.
+- "clouds": true suits day, sunset and dream.
+- An object with "cut": true is invisible and takes its shape out of all it touches: a cube with a sphere cut out, a wall with a round window. Give both the same "group" when it should cut only that one.
 - Use "motion" only when an animation is wanted.

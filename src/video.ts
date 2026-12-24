@@ -1,3 +1,5 @@
+import { ORIGIN, PROGRAM } from './origin';
+
 /** Collects frames and writes them as an MP4 file, on the device itself. */
 export interface VideoWriter {
   add(picture: HTMLCanvasElement): Promise<void>;
@@ -124,6 +126,9 @@ function colorBox(colors: VideoColorSpaceInit | undefined): Part {
   );
 }
 
+/** A text in the list that players show as information about the file. */
+const textTag = (name: string, text: string): Part => box(name, box('data', u32(1, 0), ascii(text)));
+
 function writeMp4(chunks: Chunk[], decoderSettings: Part, colors: Part, width: number, height: number, fps: number): Part[] {
   const step = TIMESCALE / fps;
   const duration = chunks.length * step;
@@ -179,6 +184,15 @@ function writeMp4(chunks: Chunk[], decoderSettings: Part, colors: Part, width: n
     'moov',
     box('mvhd', u32(0, 0, 0, TIMESCALE, duration, 0x10000), u16(0x100, 0), zeros(8), MATRIX, zeros(24), u32(2)),
     track,
+    box(
+      'udta',
+      box(
+        'meta',
+        u32(0),
+        box('hdlr', u32(0, 0), ascii('mdirappl'), zeros(9)),
+        box('ilst', textTag('\xa9too', PROGRAM), textTag('\xa9cmt', ORIGIN)),
+      ),
+    ),
   );
   return [fileType, u32(dataSize + 8), ascii('mdat'), ...chunks.map(({ data }) => data), movie];
 }

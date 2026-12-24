@@ -42,19 +42,23 @@ struct SceneObject {
   size: f32, // radius of a sphere, half the edge of a cube, half the thickness of a bar
   turn: vec2f, // cosine and sine of the angle around the vertical axis
   tilt: vec2f, // the same for leaning to the side, which comes first
-  halfLength: f32, // of a bar, from tip to tip
+  halfLength: f32, // of a bar, from tip to tip. For a model, its place in the buffer of models
   shape: u32,
   material: u32,
   color: u32, // four bytes, or 0 for the colour of the material itself
+  cuts: u32, // one bit for every object that cuts a hole into this one
+  peers: u32, // one bit for every glass object that is one piece with this one
 }
 
 struct Scene {
   cameraPos: vec3f,
-  objectCount: u32,
+  objectCount: u32, // the objects that only cut holes come after these
   right: vec3f,
   floorMaterial: u32, // NO_FLOOR when the objects stand in open water
   up: vec3f,
+  land: u32,
   forward: vec3f,
+  clouds: u32, // 1 when there are some
   objects: array<SceneObject, 32>,
 }
 
@@ -82,6 +86,10 @@ struct Ray {
 // The highest point of each cell. Every mip level covers twice the area.
 @group(0) @binding(4) var maxHeights: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> scene: Scene;
+// Packed by model.ts. A box of a tree is two values: its lowest corner and the
+// place of what is inside, its highest corner and the number of triangles
+// inside, or 0 for two smaller boxes. A triangle is three corners with normals.
+@group(0) @binding(6) var<storage, read> models: array<vec4u>;
 
 const NO_HIT = -1.0;
 const NO_OBJECT = -1;
@@ -110,6 +118,15 @@ const WOOD = 7u;
 const ALIEN = 8u;
 const LAVA = 9u;
 
+// The kinds of land, in the order of LANDS in scene.ts.
+const MOUNTAINS = 0u;
+const ISLANDS = 1u;
+const HILLS = 2u;
+const DUNES = 3u;
+const CANYON = 4u;
+const CRATERS = 5u;
+const ICE = 6u;
+
 const WATER_MATERIAL = 0u;
 const TERRAIN_MATERIAL = 1u;
 const GLASS_MATERIAL = 4u;
@@ -124,6 +141,9 @@ const CONE = 4u;
 const PYRAMID = 5u;
 const GEM = 6u;
 const RING = 7u;
+const MODEL = 8u;
+const MODEL_STACK = 32;
+const MAX_OTHERS = 9u; // 8 objects that cut or join one object, and itself. The same as in scene.ts.
 const RING_RADIUS = 0.72; // of the middle of the tube, compared to the whole. The same as in scene.ts.
 const BAR_POINT = 1.3; // length of the points of a bar, compared to its thickness. The same as in scene.ts.
 
@@ -336,8 +356,96 @@ fn hitRing(o: vec3f, d: vec3f, size: f32) -> vec4f {
   return MISSED;
 }
 
-// Distance in w, outward normal in xyz.
-fn hitObject(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
+fn unpackNormal(bits: u32) -> vec3f {
+  let p = unpack2x16snorm(bits);
+  let z = 1.0 - abs(p.x) - abs(p.y);
+  let folded = (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+  return normalize(vec3f(select(folded, p, z >= 0.0), z));
+}
+
+// Where the ray enters a box of the tree, or 1e9 when it misses.
+fn enterBox(place: u32, o: vec3f, inverse: vec3f, limit: f32) -> f32 {
+  let t1 = (bitcast<vec3f>(models[place].xyz) - o) * inverse;
+  let t2 = (bitcast<vec3f>(models[place + 1u].xyz) - o) * inverse;
+  let near = min(t1, t2);
+  let far = max(t1, t2);
+  let enter = max(max(near.x, near.y), max(near.z, 0.0));
+  let leave = min(min(far.x, far.y), min(far.z, limit));
+  return select(1e9, enter, enter <= leave);
+}
+
+// Looks only into boxes that the ray goes through, the nearest first.
+fn hitModel(origin: vec3f, d: vec3f, size: f32, root: u32, isGlass: bool) -> vec4f {
+  let o = origin / size;
+  let start = EPSILON / size;
+  let inverse = 1.0 / select(d, vec3f(1e-9), abs(d) < vec3f(1e-9));
+  var nearest = 1e8;
+  var triangle = 0u;
+  var spot = vec2f(0.0);
+  var stack: array<u32, MODEL_STACK>;
+  var waiting = 0;
+  var place = root;
+  if (enterBox(root, o, inverse, nearest) > nearest) { return MISSED; }
+  loop {
+    let first = models[place].w;
+    let count = models[place + 1u].w;
+    var next = 0u;
+    if (count == 0u) {
+      let a = enterBox(first, o, inverse, nearest);
+      let b = enterBox(first + 2u, o, inverse, nearest);
+      let isNearA = a <= b;
+      if (min(a, b) < 1e9) {
+        next = select(first + 2u, first, isNearA);
+        if (max(a, b) < 1e9 && waiting < MODEL_STACK) {
+          stack[waiting] = select(first, first + 2u, isNearA);
+          waiting++;
+        }
+      }
+    } else {
+      for (var i = first; i < first + 3u * count; i += 3u) {
+        let corner = bitcast<vec3f>(models[i].xyz);
+        let u = bitcast<vec3f>(models[i + 1u].xyz) - corner;
+        let v = bitcast<vec3f>(models[i + 2u].xyz) - corner;
+        let p = cross(d, v);
+        let area = dot(u, p);
+        if (abs(area) < 1e-12) { continue; }
+        let s = o - corner;
+        let a = dot(s, p) / area;
+        let q = cross(s, u);
+        let b = dot(d, q) / area;
+        let t = dot(v, q) / area;
+        if (a >= 0.0 && b >= 0.0 && a + b <= 1.0 && t > start && t < nearest) {
+          nearest = t;
+          triangle = i;
+          spot = vec2f(a, b);
+        }
+      }
+    }
+    if (next == 0u) {
+      if (waiting == 0) { break; }
+      waiting--;
+      next = stack[waiting];
+    }
+    place = next;
+  }
+  if (nearest > 1e7) { return MISSED; }
+
+  let corner = bitcast<vec3f>(models[triangle].xyz);
+  let u = bitcast<vec3f>(models[triangle + 1u].xyz) - corner;
+  let v = bitcast<vec3f>(models[triangle + 2u].xyz) - corner;
+  var normal = unpackNormal(models[triangle].w) * (1.0 - spot.x - spot.y)
+    + unpackNormal(models[triangle + 1u].w) * spot.x + unpackNormal(models[triangle + 2u].w) * spot.y;
+  // A rounded normal can lean over the edge. It has to stay on the side of the triangle that was hit.
+  let isBehind = dot(cross(u, v), d) > 0.0;
+  if ((dot(normal, d) > 0.0) != isBehind) { normal -= 1.01 * dot(normal, d) * d; }
+  // Only glass has an inside. Everything else looks the same from both sides.
+  if (isBehind && !isGlass) { normal = -normal; }
+  return vec4f(normalize(normal), nearest * size);
+}
+
+// Distance in w, outward normal in xyz. With isSolid the normal of a model
+// points outward even where the ray leaves it.
+fn hitObject(origin: vec3f, dir: vec3f, index: u32, isSolid: bool) -> vec4f {
   let object = scene.objects[index];
   if (object.shape == SPHERE) {
     let t = hitSphere(origin, dir, object.center, object.size);
@@ -360,10 +468,65 @@ fn hitObject(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
     case PYRAMID: { found = hitPyramid(o, d, object.size); }
     case GEM: { found = hitGem(o, d, object.size); }
     case RING: { found = hitRing(o, d, object.size); }
+    case MODEL: {
+      found = hitModel(o, d, object.size, u32(object.halfLength), isSolid || object.material == GLASS_MATERIAL);
+    }
     default: { found = hitBar(o, d, object.size, object.halfLength); }
   }
   if (found.w < 0.0) { return found; }
   return vec4f(toWorld(found.xyz, index), found.w);
+}
+
+// An object with holes, or one that is joined to others. Follows the ray from
+// surface to surface of everything involved, up to the first one that is left.
+// A ray is inside of whatever it is going to leave next.
+fn hitCarved(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
+  var next: array<vec4f, MAX_OTHERS>;
+  var objects: array<u32, MAX_OTHERS>;
+  next[0] = hitObject(origin, dir, index, true);
+  if (next[0].w < 0.0) { return MISSED; }
+  objects[0] = index;
+  let cuts = scene.objects[index].cuts;
+  var others = cuts | scene.objects[index].peers;
+  var count = 1u;
+  while (others != 0u && count < MAX_OTHERS) {
+    let other = firstTrailingBit(others);
+    others &= others - 1u;
+    next[count] = hitObject(origin, dir, other, true);
+    objects[count] = other;
+    count++;
+  }
+
+  for (var step = 0; step < 48; step++) {
+    if (next[0].w < 0.0) { return MISSED; }
+    var first = 0u;
+    var nearest = next[0].w;
+    for (var i = 1u; i < count; i++) {
+      if (next[i].w < 0.0) { continue; }
+      // Where two surfaces lie in the same place, the hole wins.
+      let t = next[i].w + select(2.0, -2.0, dot(next[i].xyz, dir) < 0.0) * 1e-4;
+      if (t < nearest) { nearest = t; first = i; }
+    }
+    let isCut = first > 0u && ((cuts >> objects[first]) & 1u) == 1u;
+    var isLeft = first == 0u || (isCut && dot(next[0].xyz, dir) > 0.0);
+    for (var i = 1u; i < count && isLeft; i++) {
+      // A joined object hides the surface of this one, but not of a hole through both.
+      if (i == first || (isCut && ((cuts >> objects[i]) & 1u) == 0u)) { continue; }
+      if (next[i].w > 0.0 && dot(next[i].xyz, dir) > 0.0) { isLeft = false; }
+    }
+    let found = next[first];
+    if (isLeft) { return vec4f(select(found.xyz, -found.xyz, isCut), found.w); }
+    let further = hitObject(origin + dir * found.w, dir, objects[first], true);
+    next[first] = select(MISSED, vec4f(further.xyz, further.w + found.w), further.w > 0.0);
+  }
+  return MISSED;
+}
+
+fn hitVisible(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
+  if ((scene.objects[index].cuts | scene.objects[index].peers) == 0u) {
+    return hitObject(origin, dir, index, false);
+  }
+  return hitCarved(origin, dir, index);
 }
 
 // Infinite plane.
@@ -477,9 +640,11 @@ fn isCloser(t: f32, hit: Hit) -> bool {
 }
 
 fn findHit(origin: vec3f, dir: vec3f) -> Hit {
-  var hit = Hit(hitWater(origin, dir), vec3f(0.0, 1.0, 0.0), WATER_MATERIAL, NO_OBJECT);
+  // Mountains and islands stand in the sea. Other land goes on to the horizon.
+  let ground = select(TERRAIN_MATERIAL, WATER_MATERIAL, scene.land <= ISLANDS);
+  var hit = Hit(hitWater(origin, dir), vec3f(0.0, 1.0, 0.0), ground, NO_OBJECT);
   for (var i = 0u; i < scene.objectCount; i++) {
-    let found = hitObject(origin, dir, i);
+    let found = hitVisible(origin, dir, i);
     if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material, i32(i)); }
   }
   if (scene.floorMaterial != NO_FLOOR) {
@@ -503,7 +668,7 @@ fn shadowOf(material: u32) -> f32 {
 fn directLight(origin: vec3f, sun: vec3f) -> f32 {
   var light = 1.0;
   for (var i = 0u; i < scene.objectCount; i++) {
-    if (hitObject(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
+    if (hitVisible(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
   }
   if (scene.floorMaterial != NO_FLOOR && hitBox(origin - FLOOR_CENTER, sun, FLOOR_HALF_SIZE).w > 0.0) {
     light *= shadowOf(scene.floorMaterial);
@@ -544,6 +709,16 @@ fn sky(dir: vec3f, sun: vec3f) -> vec3f {
       let lit = length(p - mood.discPhase * vec2f(-0.8, 0.6)) > 1.0;
       color = select(mood.zenith, mood.discColor, lit);
     }
+  }
+
+  if (scene.clouds == 1u && dir.y > 0.01) {
+    // A flat layer high above, seen from below. It thins out into the haze.
+    let p = vec3f(dir.x, 0.0, dir.z) / (dir.y + 0.06) * 0.9 + vec3f(3.0, 0.0, 9.0);
+    let puffs = clouds(p + 0.6 * clouds(p * 0.7 + 4.0)) + 0.16 * (noise(p * 0.45) - 0.5);
+    let cover = smoothstep(0.50, 0.68, puffs) * smoothstep(0.01, 0.16, dir.y);
+    let shade = smoothstep(0.55, 0.85, puffs);
+    let bright = min(mood.ambient + 0.62 * mood.lightColor + 0.25 * mood.horizon, vec3f(1.0));
+    color = mix(color, mix(bright, 0.62 * bright + 0.25 * mood.horizon, shade), 0.94 * cover);
   }
 
   color = mix(color, mood.haze, mood.hazeAmount * exp(-height / mood.hazeHeight));
@@ -708,6 +883,59 @@ fn patternPosition(hit: Hit, point: vec3f) -> vec3f {
   return turnedBack(hit, inner - object.center) * 2.0 / object.size;
 }
 
+// The colours of the other kinds of land. detail is 1 nearby and 0 far away,
+// where small patterns would turn into flicker.
+fn soil(point: vec3f, normal: vec3f, detail: f32) -> vec3f {
+  let coarse = noise(point * 0.35 + 30.0);
+  let medium = mix(0.5, noise(point * 1.7), detail);
+  let fine = mix(0.5, noise(point * 9.0), detail);
+  switch (scene.land) {
+    case HILLS: {
+      let meadow = mix(vec3f(0.20, 0.46, 0.12), vec3f(0.52, 0.66, 0.20), smoothstep(0.3, 0.7, 0.6 * coarse + 0.4 * medium));
+      let earth = vec3f(0.45, 0.32, 0.18);
+      return mix(earth, meadow, smoothstep(0.62, 0.78, normal.y + 0.15 * (medium - 0.5))) * (0.78 + 0.44 * fine);
+    }
+    case DUNES: {
+      let sand = mix(vec3f(0.93, 0.66, 0.36), vec3f(0.98, 0.80, 0.52), coarse);
+      return sand * (0.92 + 0.16 * fine);
+    }
+    case CANYON: {
+      let layer = point.y * 3.1 + 0.9 * medium;
+      let band = 0.5 + 0.5 * sin(layer * 2.3) * sin(layer * 0.9 + 1.0);
+      let wall = mix(vec3f(0.56, 0.20, 0.11), vec3f(0.95, 0.62, 0.38), band);
+      let dust = mix(vec3f(0.80, 0.42, 0.24), vec3f(0.88, 0.54, 0.32), coarse);
+      return mix(wall, dust, smoothstep(0.80, 0.93, normal.y)) * (0.85 + 0.3 * fine);
+    }
+    case CRATERS: {
+      let dust = mix(vec3f(0.38, 0.38, 0.42), vec3f(0.70, 0.69, 0.68), smoothstep(0.25, 0.75, 0.7 * coarse + 0.3 * medium));
+      return dust * (0.80 + 0.4 * fine);
+    }
+    default: {
+      let snow = mix(vec3f(0.80, 0.90, 0.97), vec3f(0.97, 0.99, 1.0), medium);
+      let wall = mix(vec3f(0.16, 0.52, 0.72), vec3f(0.50, 0.82, 0.92), 0.5 + 0.5 * sin(point.y * 7.0 + 3.0 * medium));
+      // Snow lies on the sheets, and the frozen sea between them is bare.
+      let bare = mix(vec3f(0.34, 0.66, 0.80), vec3f(0.60, 0.85, 0.93), coarse);
+      let crack = detail * smoothstep(0.035, 0.0, abs(noise(vec3f(point.x, 0.0, point.z) * 0.8) - 0.5));
+      let flat = mix(mix(bare, vec3f(0.92, 0.98, 1.0), crack), snow, smoothstep(-0.2, 0.15, point.y));
+      return mix(wall, flat, smoothstep(0.75, 0.92, normal.y));
+    }
+  }
+}
+
+// Small dents: ripples in the sand, stones in the dust.
+fn soilNormal(point: vec3f, normal: vec3f, detail: f32) -> vec3f {
+  var slope = vec2f(0.0);
+  if (scene.land == DUNES) {
+    let bend = 1.6 * noise(point * vec3f(0.6, 0.0, 0.6));
+    slope = vec2f(0.35, 0.94) * 0.16 * cos((point.x * 0.35 + point.z * 0.94 + bend) * 15.0);
+  } else if (scene.land == CRATERS || scene.land == HILLS || scene.land == CANYON) {
+    let p = point * 5.0;
+    let middle = noise(p);
+    slope = 0.45 * vec2f(noise(p + vec3f(0.3, 0.0, 0.0)) - middle, noise(p + vec3f(0.0, 0.0, 0.3)) - middle);
+  }
+  return normalize(normal - detail * vec3f(slope.x, 0.0, slope.y));
+}
+
 // Colour by height and slope: sand at the water, then grass, banded rock on
 // steep ground and snow on high ground that is flat enough to hold it.
 fn rock(point: vec3f, normal: vec3f) -> vec3f {
@@ -722,6 +950,7 @@ fn rock(point: vec3f, normal: vec3f) -> vec3f {
   color = mix(color, vec3f(0.16, 0.36, 0.12) * (0.7 + 0.6 * fine), grass);
   let sand = smoothstep(0.35, 0.15, point.y + 0.4 * rough);
   color = mix(color, vec3f(0.85, 0.72, 0.48), sand);
+  if (scene.land == ISLANDS) { return color; } // too warm for snow
   let snow = smoothstep(0.42, 0.50, normal.y + 0.3 * rough) * smoothstep(3.8, 4.6, point.y + 2.5 * rough);
   return mix(color, vec3f(0.95, 0.97, 1.0), snow);
 }
@@ -776,6 +1005,13 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
     let above = point + select(hit.normal, -hit.normal, isInside) * gap;
     var normal = select(hit.normal, -hit.normal, isInside);
     if (isWater) { normal = waterNormal(point, hit.distance); }
+    let isSoil = material.kind == ROCK && scene.land > ISLANDS;
+    let detail = exp(-hit.distance * 0.035);
+    if (isSoil) {
+      normal = soilNormal(point, normal, detail);
+      // Bare ice is a dull mirror.
+      if (scene.land == ICE) { material.mirror = 0.3 * smoothstep(0.98, 1.0, normal.y) * smoothstep(0.1, -0.2, point.y); }
+    }
     let pattern = patternPosition(hit, point);
     if (material.kind == ALIEN || material.kind == LAVA) {
       normal = turned(hit, bumped(material.kind, pattern, turnedBack(hit, normal)));
@@ -804,7 +1040,7 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
       if (material.kind != CHROME && material.kind != GLASS) {
         var base: vec3f;
         if (material.kind == ROCK) {
-          base = rock(point, hit.normal);
+          if (isSoil) { base = soil(point, hit.normal, detail) * (1.0 - material.mirror); } else { base = rock(point, hit.normal); }
         } else if (isWater) {
           base = mood.water * (1.0 - waterMirror);
         } else {

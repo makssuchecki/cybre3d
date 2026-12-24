@@ -1,13 +1,17 @@
+import { MAX_DAB_HEIGHT, MAX_DAB_RADIUS, MAX_DABS, MIN_DAB_RADIUS, type Dab } from './terrain';
 import { isSkyId, SKIES } from './skies';
 import { MOOD_SCALARS, MOOD_VECTORS, type Mood } from './moods';
+import { decodeModel, MAX_MODELS, type Model } from './model';
 import {
   BAR_POINT,
   CAMERA_MOTIONS,
   copyScene,
+  LANDS,
   LOOKS,
   lowestHeight,
   MATERIALS,
   MAX_OBJECTS,
+  modelsOf,
   MOTIONS,
   SHAPES,
   type Mountains,
@@ -79,7 +83,32 @@ function mountainsOf(value: unknown): Mountains {
   return { seed: Math.round(numberOf(fields.seed, 'the seed of the mountains', 0, 2 ** 31)) };
 }
 
-function objectOf(value: unknown, floor: Scene['floor'], index: number): SceneObject {
+function shapingOf(value: unknown): Dab[] {
+  if (!Array.isArray(value)) throw new Error('the shaping of the land is not a list');
+  if (value.length > MAX_DABS) throw new Error(`the land is shaped in more than ${MAX_DABS} places`);
+  return value.map((each: unknown, i) => {
+    const where = `place ${i + 1} of the shaped land`;
+    if (!Array.isArray(each) || each.length !== 4) throw new Error(`${where} needs four numbers`);
+    return [
+      numberOf(each[0], where, -200, 200),
+      numberOf(each[1], where, -200, 200),
+      numberOf(each[2], where, MIN_DAB_RADIUS, MAX_DAB_RADIUS),
+      numberOf(each[3], where, -MAX_DAB_HEIGHT, MAX_DAB_HEIGHT),
+    ];
+  });
+}
+
+function readModels(value: unknown): Model[] {
+  if (!Array.isArray(value)) throw new Error('the list of models is missing');
+  if (value.length > MAX_MODELS) throw new Error(`it has more than ${MAX_MODELS} models`);
+  return value.map((each) => {
+    const { name, data } = fieldsOf(each, 'one of its models');
+    if (typeof data !== 'string') throw new Error('one of its models is missing');
+    return decodeModel(String(name ?? '').slice(0, 60), data);
+  });
+}
+
+function objectOf(value: unknown, floor: Scene['floor'], models: Model[], index: number): SceneObject {
   const where = `object ${index + 1}`;
   const fields = fieldsOf(value, where);
   const object: SceneObject = {
@@ -92,7 +121,13 @@ function objectOf(value: unknown, floor: Scene['floor'], index: number): SceneOb
     halfLength: numberOf(fields.halfLength ?? 1, `the length of ${where}`, 0.05, 50),
     color: colorOf(fields.color ?? null, `the colour of ${where}`),
     motion: choiceOf(fields.motion ?? 'still', MOTIONS, `the motion of ${where}`),
+    cut: fields.cut === true,
+    group: fields.group == null ? null : Math.round(numberOf(fields.group, `the group of ${where}`, 1, 999)),
   };
+  if (object.shape === 'model') {
+    object.model = models[numberOf(fields.model, `the model of ${where}`)];
+    if (!object.model) throw new Error(`the model of ${where} is missing`);
+  }
   object.halfLength = Math.max(object.halfLength, object.size * BAR_POINT);
   const [x, y, z] = object.center;
   object.center = [x, Math.max(lowestHeight(object, floor), y), z];
@@ -110,6 +145,7 @@ export function readScene(file: unknown): Scene {
   const floor = fields.floor === null ? null : choiceOf(fields.floor, MATERIALS, 'the floor');
   if (!Array.isArray(fields.objects)) throw new Error('the list of objects is missing');
   if (fields.objects.length > MAX_OBJECTS) throw new Error(`it has more than ${MAX_OBJECTS} objects`);
+  const models = readModels(fields.models ?? []);
   return {
     camera: {
       target: vectorOf(camera.target, 'the camera target', -200, 200),
@@ -118,9 +154,12 @@ export function readScene(file: unknown): Scene {
       distance: numberOf(camera.distance, 'the camera distance', 0.1, 200),
     },
     floor,
-    objects: fields.objects.map((object, i) => objectOf(object, floor, i)),
+    objects: fields.objects.map((object, i) => objectOf(object, floor, models, i)),
     sky: skyOf(fields.sky),
+    land: choiceOf(fields.land ?? 'mountains', LANDS, 'the land'),
     mountains: mountainsOf(fields.mountains),
+    shaping: shapingOf(fields.shaping ?? []),
+    clouds: fields.clouds === true,
     look: choiceOf(fields.look ?? 'clean', LOOKS, 'the look'),
     motion: {
       camera: choiceOf(motion.camera ?? 'still', CAMERA_MOTIONS, 'the motion of the camera'),
@@ -141,5 +180,13 @@ export function parseScene(text: string): Scene {
 }
 
 export function writeScene(scene: Scene): string {
-  return `${JSON.stringify({ format: SCENE_FORMAT, version: VERSION, ...copyScene(scene) }, null, 2)}\n`;
+  const models = modelsOf(scene.objects);
+  const file = {
+    format: SCENE_FORMAT,
+    version: VERSION,
+    ...copyScene(scene),
+    objects: scene.objects.map((object) => (object.model ? { ...object, model: models.indexOf(object.model) } : object)),
+    ...(models.length > 0 && { models: models.map(({ name, data }) => ({ name, data })) }),
+  };
+  return `${JSON.stringify(file, null, 2)}\n`;
 }

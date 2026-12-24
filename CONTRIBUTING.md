@@ -17,6 +17,10 @@ npm run dev
 
 ## Add a scene
 
+The easiest way is the community gallery. [community/README.md](community/README.md) shows how, and you need nothing but the page itself and a GitHub account.
+
+To suggest a scene for the list of ready ones:
+
 1. Build it in CYBRE3D and press Save.
 2. Move the file to `src/presets/scenes/` and add a `"name"`. [docs/format.md](docs/format.md) explains the format.
 3. List it in `src/scenes.ts`.

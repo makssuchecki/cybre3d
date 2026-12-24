@@ -1,10 +1,14 @@
+import type { Dab } from './terrain';
+import { crossModel, type Model } from './model';
 import type { Mood } from './moods';
 
 export type Vec3 = readonly [number, number, number];
 
 /** In the order of the constants in trace.wgsl. */
-export const SHAPES = ['sphere', 'cube', 'bar', 'cylinder', 'cone', 'pyramid', 'gem', 'ring'] as const;
+export const SHAPES = ['sphere', 'cube', 'bar', 'cylinder', 'cone', 'pyramid', 'gem', 'ring', 'model'] as const;
 export type Shape = (typeof SHAPES)[number];
+/** The shapes that need no file. */
+export const BASIC_SHAPES = SHAPES.filter((shape) => shape !== 'model');
 /** In the order of the tray. */
 export const MATERIALS = [
   'chrome',
@@ -35,7 +39,7 @@ export interface SceneObject {
   shape: Shape;
   material: ObjectMaterial;
   center: Vec3;
-  /** Radius of a sphere or ring, half the thickness of a bar, half the height and width of the rest. */
+  /** Radius of a sphere or ring, half the thickness of a bar, half the height and width of the rest, half the longest side of a model. */
   size: number;
   /** Turn around the vertical axis, in radians. */
   angle: number;
@@ -43,6 +47,12 @@ export interface SceneObject {
   tilt: number;
   /** Half the length of a bar, from tip to tip. Other shapes ignore it. */
   halfLength: number;
+  /** The triangles of an object with the shape 'model'. */
+  model?: Model;
+  /** Takes its shape out of the objects it touches, instead of showing. */
+  cut: boolean;
+  /** Objects with the same number belong together, or null. */
+  group: number | null;
   /** Like #c0ffee, or null for the colour of the material itself. */
   color: string | null;
   motion: Motion;
@@ -56,7 +66,11 @@ export interface Camera {
   distance: number;
 }
 
-/** Where the mountains come from: a random seed, a picture as a data URL, or nowhere. */
+/** What the land is made of and how it is shaped. The order is the same as in trace.wgsl. */
+export const LANDS = ['mountains', 'islands', 'hills', 'dunes', 'canyon', 'craters', 'ice'] as const;
+export type Land = (typeof LANDS)[number];
+
+/** Where the mountains come from: a random seed, a picture as a data URL, or nowhere, for flat land or open sea. */
 export type Mountains = { seed: number } | { picture: string } | null;
 
 export interface Scene {
@@ -65,7 +79,11 @@ export interface Scene {
   floor: ObjectMaterial | null;
   objects: SceneObject[];
   sky: Mood;
+  land: Land;
   mountains: Mountains;
+  /** What the brush did to the land. Never changed in place, because undo compares it by reference. */
+  shaping: readonly Dab[];
+  clouds: boolean;
   look: Look;
   /** The loop of the animation. It ends where it starts. */
   motion: { camera: CameraMotion; seconds: number };
@@ -85,7 +103,9 @@ export interface Ray {
 }
 
 export const MAX_OBJECTS = 32; // matches the array in trace.wgsl
-export const SCENE_BYTES = 64 + MAX_OBJECTS * 48;
+export const SCENE_BYTES = 64 + MAX_OBJECTS * 64;
+/** Objects that can cut or join one object. One less than MAX_OTHERS in trace.wgsl. */
+const MAX_OTHERS = 8;
 /** Length of the points of a bar, compared to its thickness. The same as in trace.wgsl. */
 export const BAR_POINT = 1.3;
 /** Radius to the middle of the tube of a ring, compared to its size. The same as in trace.wgsl. */
@@ -124,10 +144,11 @@ export function copyScene(scene: Scene): Scene {
 }
 
 /** How far an object reaches below its centre. */
-export function reachDown({ shape, size, tilt, halfLength }: SceneObject): number {
+export function reachDown({ shape, size, tilt, halfLength, model }: SceneObject): number {
   const steep = Math.abs(Math.sin(tilt));
   const flat = Math.abs(Math.cos(tilt));
   if (shape === 'sphere' || shape === 'gem' || shape === 'ring') return size;
+  if (model) return size * (steep + flat * model.height);
   if (shape !== 'bar') return size * (steep + flat);
   return Math.max(halfLength * steep, (halfLength - BAR_POINT * size) * steep + size * flat);
 }
@@ -140,8 +161,10 @@ export function tipsOf({ center, angle, tilt, halfLength }: SceneObject): [Vec3,
 }
 
 /** The lowest an object may be: on the floor, or sunk halfway into the water. */
-export const lowestHeight = (object: SceneObject, floor: Scene['floor']): number =>
-  floor === null ? WATER_LEVEL : reachDown(object) + FLOOR_GAP;
+export const lowestHeight = (object: SceneObject, floor: Scene['floor']): number => {
+  if (object.cut) return -object.size; // so it can cut right through the bottom
+  return floor === null ? WATER_LEVEL : reachDown(object) + FLOOR_GAP;
+};
 
 export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
@@ -238,6 +261,7 @@ function isInside(point: Vec3, object: SceneObject): boolean {
   const offset = subtract(point, object.center);
   if (object.shape === 'sphere') return Math.hypot(...offset) < object.size;
   const o = turnBack(object, offset);
+  if (object.model) return crossModel(object.model, scale(o, 1 / object.size), [0.36, 0.48, 0.8]).length % 2 === 1;
   if (isRoundShape(object.shape)) return distanceTo(object.shape, object.size, o) < 0;
   return facesOf(object).every(([normal, reach, back = reach]) => dot(o, normal) < reach && dot(o, normal) > -back);
 }
@@ -254,6 +278,13 @@ function hitObject(ray: Ray, object: SceneObject): number | undefined {
   }
   const o = turnBack(object, origin);
   const d = turnBack(object, ray.dir);
+  if (object.model) {
+    const { size, model } = object;
+    const nearest = add(o, scale(d, -dot(o, d)));
+    if (dot(nearest, nearest) > 3 * size * size) return undefined;
+    const [distance] = crossModel(model, scale(o, 1 / size), d);
+    return distance && distance * size;
+  }
   if (isRoundShape(object.shape)) {
     let distance = 0;
     for (let i = 0; i < 200 && distance < 1000; i++) {
@@ -275,10 +306,76 @@ function hitObject(ray: Ray, object: SceneObject): number | undefined {
   return enter > 0 && enter <= leave ? enter : undefined;
 }
 
+/** How far an object reaches from its centre at most. */
+function radiusOf({ shape, size, halfLength }: SceneObject): number {
+  if (shape === 'bar') return halfLength;
+  return shape === 'sphere' || shape === 'ring' || shape === 'gem' ? size : size * Math.sqrt(3);
+}
+
+/** Whether two objects share some space. Looks at points spread over the smaller one. */
+export function isTouching(a: SceneObject, b: SceneObject): boolean {
+  const away = Math.hypot(...subtract(a.center, b.center));
+  if (away >= radiusOf(a) + radiusOf(b)) return false;
+  // Testing many points against many triangles would take too long.
+  if (a.model || b.model) return true;
+  const [small, large] = radiusOf(a) < radiusOf(b) ? [a, b] : [b, a];
+  const reach = radiusOf(small);
+  const steps = 8;
+  for (let i = 0; i < (steps + 1) ** 3; i++) {
+    const spot = [i % (steps + 1), Math.floor(i / (steps + 1)) % (steps + 1), Math.floor(i / (steps + 1) ** 2)];
+    const point = add(small.center, spot.map((step) => ((2 * step) / steps - 1) * reach) as [number, number, number]);
+    if (isInside(point, large) && isInside(point, small)) return true;
+  }
+  return false;
+}
+
+/** The objects that cut a hole into this one. A joined one cuts only what it is joined to. */
+const cuttersOf = (object: SceneObject, objects: readonly SceneObject[]): SceneObject[] =>
+  object.cut
+    ? []
+    : objects.filter((other) => other.cut && (other.group === null || other.group === object.group) && isTouching(object, other));
+
+/** Whether a point at some distance along the ray is inside an object. */
+function insideAlong(ray: Ray, object: SceneObject): (distance: number) => boolean {
+  if (!object.model) return (distance) => isInside(add(ray.origin, scale(ray.dir, distance)), object);
+  const o = scale(turnBack(object, subtract(ray.origin, object.center)), 1 / object.size);
+  const crossings = crossModel(object.model, o, turnBack(object, ray.dir));
+  return (distance) => crossings.filter((each) => each * object.size < distance).length % 2 === 1;
+}
+
+/** The object at the end of a ray. In a hole, that is the one that cuts it. */
 export function pickObject(ray: Ray, objects: readonly SceneObject[]): SceneObject | undefined {
   let nearest = Infinity;
   let picked: SceneObject | undefined;
+  const busy = new Set<SceneObject>();
   for (const object of objects) {
+    if (object.cut) continue;
+    const cutters = cuttersOf(object, objects);
+    for (const cutter of cutters) busy.add(cutter);
+    const distance = hitObject(ray, object);
+    if (distance === undefined || distance >= nearest) continue;
+    if (cutters.length === 0) {
+      nearest = distance;
+      picked = object;
+      continue;
+    }
+    const isInObject = insideAlong(ray, object);
+    const holes = cutters.map((cutter) => ({ cutter, isIn: insideAlong(ray, cutter) }));
+    const step = object.size / 50;
+    let last: SceneObject | undefined;
+    for (let t = distance + step / 2; t < Math.min(nearest, distance + 2 * radiusOf(object)); t += step) {
+      const hole = holes.find(({ isIn }) => isIn(t));
+      if (!hole && isInObject(t)) {
+        nearest = t;
+        picked = last ?? object;
+        break;
+      }
+      last = isInObject(t) ? hole?.cutter : undefined;
+    }
+  }
+  // One that cuts nothing shows itself. One that does can still be found where nothing else is.
+  for (const object of objects) {
+    if (!object.cut || (busy.has(object) && picked)) continue;
     const distance = hitObject(ray, object);
     if (distance !== undefined && distance < nearest) {
       nearest = distance;
@@ -301,26 +398,56 @@ function packColor(color: string): number {
   return ((0xff << 24) | ((value & 0xff) << 16) | (value & 0xff00) | (value >> 16)) >>> 0;
 }
 
-/** The layout of the Scene struct in trace.wgsl. */
-export function packScene(view: CameraView, { objects, floor }: Pick<Scene, 'objects' | 'floor'>): ArrayBuffer {
+/** The different models of a scene, each once. */
+export const modelsOf = (objects: readonly SceneObject[]): Model[] => [
+  ...new Set(objects.flatMap(({ model }) => (model ? [model] : []))),
+];
+
+/** The parts of a scene that packScene needs. */
+export type SceneToDraw = Pick<Scene, 'objects' | 'floor' | 'land' | 'clouds'>;
+
+/** The layout of the Scene struct in trace.wgsl. placeOf tells where a model starts in the buffer of models. */
+export function packScene(
+  view: CameraView,
+  { objects, floor, land, clouds }: SceneToDraw,
+  placeOf: (model: Model) => number,
+): ArrayBuffer {
   const buffer = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(buffer);
   const integers = new Uint32Array(buffer);
+  const cutters = new Map(objects.map((object) => [object, cuttersOf(object, objects)]));
+  const busy = new Set([...cutters.values()].flat());
   // From inside an object there would be nothing to see but its dark inner side.
-  const visible = objects.filter((object) => !isInside(view.position, object));
+  const visible = objects.filter(
+    (object) =>
+      !busy.has(object) &&
+      (!isInside(view.position, object) || cutters.get(object)!.some((cutter) => isInside(view.position, cutter))),
+  );
+  const packed = [...visible, ...busy];
+  const bitsOf = (some: SceneObject[]) =>
+    some.slice(0, MAX_OTHERS).reduce((bits, object) => (bits | (1 << packed.indexOf(object))) >>> 0, 0);
   floats.set(view.position, 0);
   integers[3] = visible.length;
   floats.set(view.right, 4);
   integers[7] = floor === null ? NO_FLOOR : MATERIAL_INDEX[floor];
   floats.set(view.up, 8);
+  integers[11] = LANDS.indexOf(land);
   floats.set(view.forward, 12);
-  visible.forEach((object, i) => {
-    const { center, size, angle, tilt, halfLength, shape, material, color } = object;
-    const at = 16 + i * 12;
-    floats.set([...center, size, Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt), halfLength], at);
+  integers[15] = Number(clouds);
+  packed.forEach((object, i) => {
+    const { center, size, angle, tilt, halfLength, shape, material, color, model, group } = object;
+    const at = 16 + i * 16;
+    floats.set([...center, size, Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt)], at);
+    floats[at + 8] = model ? placeOf(model) : halfLength;
     integers[at + 9] = SHAPES.indexOf(shape);
     integers[at + 10] = MATERIAL_INDEX[material];
     integers[at + 11] = color && canBeColored(material) ? packColor(color) : 0;
+    const holes = cutters.get(object)!;
+    integers[at + 12] = bitsOf(holes);
+    // Only in glass can one see where two joined objects overlap.
+    if (group === null || material !== 'glass') return;
+    const peers = visible.filter((o) => o !== object && o.group === group && o.material === 'glass' && isTouching(o, object));
+    integers[at + 13] = bitsOf(peers.slice(0, Math.max(0, MAX_OTHERS - holes.length)));
   });
   return buffer;
 }

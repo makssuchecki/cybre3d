@@ -1,18 +1,21 @@
 import '@fontsource/michroma';
+import { createBrush } from './brush';
 import { createClaude } from './claude';
+import { createCommunity } from './community';
 import { createEditor } from './editor';
 import { parseScene, writeScene } from './format';
 import { createHistory } from './history';
 import { hasMotion } from './motion';
+import { importModel, isModelFile } from './import-model';
 import { isSceneLink, linkFrom, sceneFromLink } from './link';
 import type { Mood } from './moods';
 import { createRenderer } from './renderer';
-import { copyScene, viewFrom, WATER_LEVEL, type Mountains, type Scene, type Vec3 } from './scene';
+import { copyScene, LANDS, viewFrom, WATER_LEVEL, type Land, type Mountains, type Scene, type Vec3 } from './scene';
 import { SCENES } from './scenes';
 import { isSkyId, SKIES, SKY_IDS, type SkyId } from './skies';
 import { createStudio, download } from './studio';
 import { surprise } from './surprise';
-import { flatTerrain, generateTerrain, pictureForTerrain, terrainFromPicture, terrainHeight } from './terrain';
+import { addDab, flatTerrain, generateTerrain, pictureForTerrain, terrainFromPicture, terrainHeight } from './terrain';
 import { createViewer } from './viewer';
 
 /** Files larger than this are refused before they are read. */
@@ -32,10 +35,26 @@ function fail(reason: string) {
   message.textContent = reason;
 }
 
-const heightsOf = async (mountains: Mountains) => {
-  if (!mountains) return flatTerrain();
-  return 'seed' in mountains ? generateTerrain(mountains.seed) : terrainFromPicture(mountains.picture);
+const heightsOf = async ({ mountains, land, shaping }: Pick<Scene, 'mountains' | 'land' | 'shaping'>) => {
+  let heights;
+  if (!mountains) heights = flatTerrain();
+  else if ('seed' in mountains) heights = generateTerrain(mountains.seed, land);
+  else heights = await terrainFromPicture(mountains.picture);
+  for (const dab of shaping) addDab(heights, dab, land);
+  return heights;
 };
+
+const LAND_NAMES: Record<Land, string> = {
+  mountains: 'Mountains',
+  islands: 'Islands',
+  hills: 'Hills',
+  dunes: 'Dunes',
+  canyon: 'Canyon',
+  craters: 'Craters',
+  ice: 'Ice',
+};
+/** Rendered by CYBRE3D itself. */
+const landPictures = import.meta.glob<string>('./lands/*.jpg', { eager: true, query: '?url', import: 'default' });
 
 /** Calls onPick with every file that the person picks. */
 function onFile(selector: string, onPick: (file: File) => Promise<void>, onError: (file: File, error: unknown) => void) {
@@ -63,7 +82,7 @@ async function start() {
   const scene: Scene = copyScene(opening.scene);
   if (isSkyId(fromAddress)) scene.sky = SKIES[fromAddress].sky;
   let homeCamera = opening.scene.camera;
-  let heights = await heightsOf(scene.mountains);
+  let heights = await heightsOf(scene);
 
   const playButton = element<HTMLButtonElement>('#play');
   const viewer = createViewer(canvas, renderer, scene, {
@@ -108,6 +127,25 @@ async function start() {
     quietTimer = setTimeout(() => (document.body.dataset.quiet = ''), 6000);
   };
 
+  const brush = createBrush({
+    canvas,
+    scene,
+    getHeights: () => heights,
+    heightsChanged: () => viewer.terrainChanged(heights),
+    beforeStroke: () => history.settle(),
+    afterStroke: () => {
+      editor.keepAboveGround();
+      history.changed();
+      history.settle();
+    },
+    onOpen: () => {
+      editor.deselect();
+      viewer.pause();
+      showLands(false);
+    },
+    say,
+  });
+
   const editor = createEditor({
     canvas,
     scene,
@@ -131,6 +169,7 @@ async function start() {
     startMoving: () => viewer.setMoving(true),
     endMoving: () => viewer.setMoving(false),
     groundHeight: (x, z) => terrainHeight(heights, x, z),
+    brush,
     say,
   });
 
@@ -142,13 +181,14 @@ async function start() {
 
   /** Shows another scene in place of this one. A broken picture throws before anything changes. */
   const showScene = async (next: Scene) => {
-    if (next.mountains !== scene.mountains) heights = await heightsOf(next.mountains);
+    if (next.mountains !== scene.mountains || next.land !== scene.land || next.shaping !== scene.shaping) heights = await heightsOf(next);
     viewer.setSky(next.sky, false);
     Object.assign(scene, copyScene(next));
     markSky();
     viewer.pause();
     viewer.lookChanged();
     markMotion();
+    markLand();
     editor.sceneReplaced();
     showHeights(heights);
   };
@@ -228,27 +268,78 @@ async function start() {
   for (const tab of tabs) tab.addEventListener('click', () => showTab(tab.dataset.for!));
   showTab('objects');
 
-  // Mountains
+  // Land and clouds
 
-  element('#new-mountains').addEventListener('click', async () => {
-    const seed = Math.floor(Math.random() * 10000);
-    scene.mountains = { seed };
-    showHeights(await heightsOf(scene.mountains));
+  const flatButton = element<HTMLButtonElement>('#flat');
+  const cloudsButton = element<HTMLButtonElement>('#clouds');
+  const landButtons = new Map<Land, HTMLButtonElement>();
+  const markLand = () => {
+    for (const [land, button] of landButtons) button.setAttribute('aria-pressed', String(land === scene.land));
+    flatButton.setAttribute('aria-pressed', String(scene.mountains === null));
+    cloudsButton.setAttribute('aria-pressed', String(scene.clouds));
+  };
+  /** Changes only the land. A broken picture throws before anything changes. */
+  const showLand = async (land: Land, mountains: Mountains) => {
+    // Another kind keeps what the brush made. New land starts clean.
+    const shaping = mountains === scene.mountains ? scene.shaping : [];
+    const next = await heightsOf({ land, mountains, shaping });
+    Object.assign(scene, { land, mountains, shaping });
+    showHeights(next);
+    viewer.sceneChanged();
+    markLand();
     history.changed();
-    say(`Mountains no. ${seed}`);
+  };
+  const newSeed = () => ({ seed: Math.floor(Math.random() * 10000) });
+
+  for (const land of LANDS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.style.backgroundImage = `url(${landPictures[`./lands/${land}.jpg`]})`;
+    const label = document.createElement('span');
+    label.textContent = LAND_NAMES[land];
+    button.append(label);
+    button.addEventListener('click', async () => {
+      await showLand(land, scene.mountains ?? (scene.shaping.length > 0 ? null : newSeed()));
+      say(`${LAND_NAMES[land]}. New land makes another one of this kind.`);
+    });
+    landButtons.set(land, button);
+    flatButton.before(button);
+  }
+  element('#new-mountains').addEventListener('click', async () => {
+    const mountains = newSeed();
+    await showLand(scene.land, mountains);
+    say(`${LAND_NAMES[scene.land]} no. ${mountains.seed}`);
+  });
+  flatButton.addEventListener('click', async () => {
+    const isFlat = scene.mountains === null;
+    await showLand(scene.land, isFlat ? newSeed() : null);
+    if (!isFlat) say(scene.land === 'mountains' || scene.land === 'islands' ? 'Only the open sea.' : 'Flat to the horizon.');
   });
   onFile(
     '#heightmap',
     async (file) => {
-      const mountains = { picture: await pictureForTerrain(file) };
-      const next = await heightsOf(mountains);
-      scene.mountains = mountains;
-      showHeights(next);
-      history.changed();
-      say(`Mountains from ${file.name}`);
+      await showLand(scene.land, { picture: await pictureForTerrain(file) });
+      say(`Land from ${file.name}`);
     },
     (file) => say(`Could not read ${file.name} as a picture. Try a PNG.`),
   );
+  cloudsButton.addEventListener('click', () => {
+    scene.clouds = !scene.clouds;
+    viewer.sceneChanged();
+    markLand();
+    history.changed();
+    say(scene.clouds ? 'Clouds.' : 'A clear sky.');
+  });
+
+  const landsButton = element<HTMLButtonElement>('#open-lands');
+  const showLands = (isOpen: boolean) => {
+    document.body.toggleAttribute('data-lands', isOpen);
+    landsButton.setAttribute('aria-expanded', String(isOpen));
+  };
+  landsButton.addEventListener('click', () => showLands(document.body.dataset.lands === undefined));
+  addEventListener('pointerdown', (event) => {
+    if (!element('#land').contains(event.target as Node)) showLands(false);
+  });
 
   // Scene files
 
@@ -256,14 +347,34 @@ async function start() {
     download(new Blob([writeScene(scene)], { type: 'application/json' }), 'my-scene.cybre3d.json');
     say('Scene saved. Open the file here to go on with it.');
   });
-  onFile(
-    '#open-scene',
-    async (file) => {
-      await replaceScene(parseScene(await file.text()));
-      say(`Opened ${file.name}`);
-    },
-    (file, error) => say(`Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}.`),
-  );
+  const openFile = async (file: File) => {
+    if (isModelFile(file.name)) {
+      say(`Reading ${file.name}…`);
+      await new Promise((resolve) => setTimeout(resolve, 50)); // shows the message first
+      editor.addModel(await importModel(file));
+      return;
+    }
+    await replaceScene(parseScene(await file.text()));
+    say(`Opened ${file.name}`);
+  };
+  const cannotOpen = (file: File, error: unknown) =>
+    say(`Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}.`);
+  onFile('#open-scene', openFile, cannotOpen);
+
+  // Files can also be dropped anywhere on the page.
+  addEventListener('dragover', (event) => event.preventDefault());
+  addEventListener('drop', async (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer?.files[0];
+    if (!file || document.body.dataset.studio !== undefined) return;
+    try {
+      if (file.size > MAX_FILE_BYTES) throw new Error('the file is too large');
+      await openFile(file);
+    } catch (error) {
+      console.error(error);
+      cannotOpen(file, error);
+    }
+  });
 
   // Scenes in links
 
@@ -298,6 +409,15 @@ async function start() {
     }
   });
 
+  const community = createCommunity({
+    scene,
+    show: async (next) => {
+      await replaceScene(next);
+      if (hasMotion(scene)) viewer.play(true);
+    },
+    say,
+  });
+
   // Scenes from Claude
 
   const claude = createClaude({
@@ -329,6 +449,7 @@ async function start() {
   });
   element('#open-studio').addEventListener('click', () => {
     editor.deselect();
+    brush.close();
     viewer.pause();
     studio.open();
   });
@@ -340,6 +461,7 @@ async function start() {
   addEventListener('keydown', (event) => {
     const inStudio = document.body.dataset.studio !== undefined;
     if (event.key === 'Escape' && inStudio) closeStudio();
+    if (event.key === 'Escape') showLands(false);
     // On a button the space bar presses that button.
     if (document.querySelector('dialog[open]')) return;
     if (event.key === ' ' && !inStudio && !playButton.hidden && !(event.target instanceof HTMLButtonElement)) {
@@ -354,6 +476,7 @@ async function start() {
 
   viewer.setSky(scene.sky, false);
   markSky();
+  markLand();
   showHeights(heights);
   viewer.lookChanged();
   say(
@@ -362,6 +485,7 @@ async function start() {
       : 'Drag objects to move them, with X, Y or Z along one axis. Hold the wheel to look around.',
   );
   await openLink();
+  await community.openAddress(location.hash);
   claude.connect();
   new ResizeObserver(editor.layout).observe(canvas);
 }

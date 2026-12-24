@@ -1,7 +1,7 @@
 import format from '../docs/format.md?raw';
 import guide from '../mcp/guide.md?raw';
 import { readScene, writeScene } from './format';
-import type { Scene } from './scene';
+import { modelsOf, type Scene } from './scene';
 import { SKIES, SKY_IDS } from './skies';
 
 const KEY_START = '#claude=';
@@ -26,6 +26,8 @@ function describe(scene: Scene): Record<string, unknown> {
   const known = SKY_IDS.find((id) => SKIES[id].sky === scene.sky);
   if (known) file.sky = known;
   if (scene.mountains && 'picture' in scene.mountains) file.mountains = { picture: SAME_PICTURE };
+  // The triangles stay here. Claude only needs to know which models there are.
+  if (file.models) file.models = modelsOf(scene.objects).map(({ name }) => ({ name }));
   return file;
 }
 
@@ -34,7 +36,13 @@ function understand(value: unknown, current: Scene): Scene {
   const file = { format: 'cybre3d-scene', version: 1, ...(value as object | null) } as Record<string, unknown>;
   const mountains = file.mountains as { picture?: unknown } | null | undefined;
   if (mountains?.picture === SAME_PICTURE) file.mountains = current.mountains;
+  // What it leaves out stays as it is. Shaping belongs to the land it was made on.
+  if (file.mountains === undefined) file.shaping ??= current.shaping;
   if (file.mountains === undefined) file.mountains = current.mountains;
+  file.land ??= current.land;
+  file.clouds ??= current.clouds;
+  const models = modelsOf(current.objects);
+  if (models.length > 0) file.models = models.map(({ name, data }) => ({ name, data }));
   return readScene(file);
 }
 

@@ -1,4 +1,4 @@
-import { FLOOR_GAP, reachDown, type ObjectMaterial, type Scene, type SceneObject, type Shape } from './scene';
+import { FLOOR_GAP, LANDS, reachDown, type ObjectMaterial, type Scene, type SceneObject, type Shape } from './scene';
 import { SKIES, SKY_IDS } from './skies';
 
 const between = (low: number, high: number) => low + Math.random() * (high - low);
@@ -27,6 +27,8 @@ export function surprise(): Scene {
       halfLength: 1,
       color,
       motion: 'still',
+      cut: false,
+      group: null,
     };
     object.center = [x, reachDown(object) + FLOOR_GAP + lift, z];
     objects.push(object);
@@ -50,7 +52,10 @@ export function surprise(): Scene {
     floor,
     objects,
     sky: SKIES[oneOf(SKY_IDS)].sky,
+    land: oneOf(LANDS),
     mountains: Math.random() < 0.85 ? { seed: Math.floor(Math.random() * 10000) } : null,
+    shaping: [],
+    clouds: Math.random() < 0.5,
     look: 'clean',
     motion: { camera: 'still', seconds: 6 },
   };

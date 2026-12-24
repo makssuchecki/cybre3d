@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check": "node tools/check-community.mjs",
     "preview": "vite preview",
     "bundle": "npm run build && node mcp/bundle.mjs && npx --yes @anthropic-ai/mcpb@2.1.2 pack bundle cybre3d.mcpb"
   },

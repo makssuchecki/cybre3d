@@ -271,10 +271,10 @@ button:disabled,
 
 #deck {
   display: flex;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
   margin: 0 -26px;
-  padding: 14px 42px;
+  padding: 14px 38px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -327,7 +327,20 @@ button:disabled,
   fill: var(--shine);
 }
 
-#floor[aria-pressed='false'] svg {
+#deck :is(#floor, #clouds) span {
+  bottom: -4px;
+}
+
+#clouds svg {
+  position: absolute;
+  inset: 6px;
+  z-index: 1;
+  fill: var(--shine);
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+:is(#floor, #clouds)[aria-pressed='false'] svg {
   opacity: 0.25;
 }
 
@@ -436,13 +449,111 @@ progress::-moz-progress-bar {
   transform: translateY(-3px);
 }
 
-#import {
-  position: relative;
-  padding: 3px 8px 4px;
+#open-lands {
+  padding: 3px 10px 4px;
   border-radius: 10px;
   background: var(--ink);
   color: var(--light);
   font-size: 9px;
+}
+
+/* Opens above the pod. */
+#lands {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: none;
+  grid-template-columns: repeat(3, 96px);
+  gap: 8px;
+  padding: 14px;
+  border-radius: 30px 30px 46px;
+}
+
+[data-lands] #lands {
+  display: grid;
+}
+
+#lands > :is(button, label) {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 60px;
+  padding: 0;
+  border: 4px solid var(--light);
+  border-color: var(--shine) var(--light) var(--deep);
+  border-radius: 8px 20px 20px 8px;
+  background: var(--ink) center / cover;
+  color: var(--light);
+  font-size: 10px;
+}
+
+#lands > [aria-pressed='true'] {
+  border-color: #fff;
+  box-shadow: 0 0 0 3px var(--ink);
+}
+
+#lands > #shape-land {
+  grid-column: span 3;
+  width: auto;
+  height: 34px;
+  border-radius: 17px;
+}
+
+#lands span {
+  position: absolute;
+  bottom: -1px;
+  left: -1px;
+  padding: 1px 8px 2px 5px;
+  border-radius: 0 9px 0 4px;
+  background: var(--ink);
+}
+
+/* The brush for the land */
+
+#brush-ring {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#brush-ring path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  paint-order: stroke;
+  filter: drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 1px var(--ink));
+}
+
+#brush {
+  position: fixed;
+  bottom: calc(166px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 2;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 32px;
+  transform: translateX(-50%);
+}
+
+[data-brush] #brush {
+  display: flex;
+}
+
+#brush button:not(.knob) {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 19px;
+}
+
+#brush :is([aria-pressed='true'], #brush-done) {
+  background: var(--ink);
+  color: var(--light);
 }
 
 /* The label is the button. Hidden from view but not from the keyboard or screen readers. */
@@ -478,11 +589,19 @@ progress::-moz-progress-bar {
   box-shadow: 0 4px 10px rgb(32 37 26 / 0.5);
 }
 
+/* Two flat ones in the place of a picture. */
+#scenes .tile {
+  padding: 0;
+  height: 36px;
+  border-radius: 10px 18px 18px 10px;
+}
+
 #scenes button:hover {
   transform: translateX(4px);
 }
 
 #scenes .tile {
+  padding: 0;
   background: repeating-conic-gradient(var(--ink) 0 25%, var(--deep) 0 50%) 0 0 / 26px 26px;
   color: var(--shine);
   text-shadow: 0 0 4px var(--ink), 0 0 4px var(--ink), 0 0 4px var(--ink);
@@ -609,6 +728,20 @@ progress::-moz-progress-bar {
   background: linear-gradient(transparent, rgb(168 175 144) 12px);
 }
 
+#studio #result {
+  position: static;
+  padding: 4px 24px;
+  background: none;
+}
+
+#studio #result[hidden] {
+  display: none;
+}
+
+#studio #share-result {
+  flex: 1;
+}
+
 #looks button {
   font-size: 10px;
 }
@@ -646,7 +779,7 @@ progress::-moz-progress-bar {
   display: none;
 }
 
-#claude {
+dialog {
   box-sizing: border-box;
   width: min(420px, 100% - 24px);
   max-height: calc(100% - 24px);
@@ -657,25 +790,25 @@ progress::-moz-progress-bar {
   overflow: auto;
 }
 
-#claude[open] {
+dialog[open] {
   display: grid;
   gap: 10px;
 }
 
-#claude::backdrop {
+dialog::backdrop {
   background: rgb(32 37 26 / 0.45);
 }
 
-#claude :is(h2, p) {
+dialog :is(h2, p) {
   margin: 0;
 }
 
-#claude h2 {
+dialog h2 {
   font-size: 16px;
   font-weight: 400;
 }
 
-#claude textarea {
+dialog :is(textarea, input) {
   box-sizing: border-box;
   width: 100%;
   padding: 10px 12px;
@@ -690,7 +823,7 @@ progress::-moz-progress-bar {
   user-select: text;
 }
 
-#claude button {
+dialog button {
   justify-self: end;
   padding: 10px 16px 11px;
   border-radius: 22px;
@@ -698,28 +831,110 @@ progress::-moz-progress-bar {
   color: var(--light);
 }
 
-#claude form {
+dialog form[method] {
   justify-self: start;
 }
 
-#claude form button {
+dialog form[method] button {
   padding-left: 0;
   background: none;
   color: inherit;
   text-decoration: underline;
 }
 
-#claude a {
+dialog a {
   color: inherit;
 }
 
-#claude .lcd {
+dialog .lcd {
   padding: 10px 14px;
   border-radius: 14px;
 }
 
-#claude .lcd:empty {
+dialog .lcd:empty {
   display: none;
+}
+
+/* The gallery of scenes from other people */
+
+#community {
+  width: min(620px, 100% - 24px);
+}
+
+#community h3 {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+#gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+#gallery button {
+  position: relative;
+  justify-self: stretch;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 5px solid var(--light);
+  border-color: var(--shine) var(--light) var(--deep);
+  border-radius: 10px 26px 26px 10px;
+  background: var(--deep) center / cover;
+  box-shadow: 0 4px 10px rgb(32 37 26 / 0.5);
+}
+
+/* Until somebody has rendered its picture. */
+#gallery .blank {
+  background: repeating-conic-gradient(var(--ink) 0 25%, var(--deep) 0 50%) 0 0 / 26px 26px;
+}
+
+#gallery :is(span, small) {
+  position: absolute;
+  left: -2px;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  padding: 3px 9px 4px 6px;
+  background: var(--ink);
+  color: var(--light);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#gallery span {
+  bottom: 17px;
+  border-radius: 0 10px 0 0;
+}
+
+#gallery small {
+  bottom: -2px;
+  padding-top: 0;
+  border-radius: 0 0 10px 5px;
+}
+
+#contribute {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+#contribute label {
+  display: grid;
+  gap: 6px;
+}
+
+#contribute button {
+  justify-self: start;
+}
+
+@media (max-width: 480px) {
+  #contribute {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Selected object */
@@ -830,17 +1045,17 @@ progress::-moz-progress-bar {
 
 #object-menu .actions {
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto auto auto;
   align-content: space-around;
   justify-items: center;
 }
 
 /* The floor has one size. */
-.for-floor :is(#smaller, #larger, #turn, #motion, #duplicate, label) {
+.for-floor :is(#smaller, #larger, #turn, #motion, #cut, #join, #duplicate, label) {
   display: none;
 }
 
-#motion[aria-pressed='true'] {
+:is(#motion, #cut, #join)[aria-pressed='true'] {
   background: var(--ink);
   color: var(--light);
 }
@@ -1059,13 +1274,45 @@ progress::-moz-progress-bar {
     height: 66px;
   }
 
-  #land {
-    flex-direction: row;
-    justify-content: space-evenly;
+  #scenes .tile {
+    height: 66px;
+    border-radius: 10px 26px 26px 10px;
   }
 
-  #new-mountains,
-  #import {
+  #land {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 0 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  /* There is no pod to open it from, so it is always open. */
+  #open-lands {
+    display: none;
+  }
+
+  #lands {
+    display: contents;
+  }
+
+  #lands > :is(button, label) {
+    flex: none;
+    width: 88px;
+    height: 54px;
+  }
+
+  #lands > #shape-land {
+    width: auto;
+    height: 44px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 22px;
+  }
+
+  #new-mountains {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1084,16 +1331,25 @@ progress::-moz-progress-bar {
     fill: currentcolor;
   }
 
-  [data-tab='objects'] :is(#scenes, #land, #floor, #moods),
+  [data-tab='objects'] :is(#scenes, #land, #floor, #moods, #clouds),
   [data-tab='scenes'] :is(#deck, #land),
   [data-tab='sky'] :is(#scenes, #land, #shapes, #objects),
   [data-tab='land'] :is(#deck, #scenes),
-  [data-selected] :is(#deck, #scenes, #land, #tabs, #shutter) {
+  :is([data-selected], [data-brush]) :is(#deck, #scenes, #land, #tabs, #shutter) {
     display: none;
   }
 
   [data-tab='sky'] #deck {
     padding-bottom: 6px;
+  }
+
+  #brush {
+    right: var(--right);
+    bottom: var(--bottom);
+    left: var(--left);
+    justify-content: space-between;
+    padding: 10px 12px;
+    transform: none;
   }
 
   /* Takes the place of the trays while something is selected, so it never covers the picture. */
@@ -1135,13 +1391,23 @@ progress::-moz-progress-bar {
 
   #object-menu .knob,
   #color {
-    flex: 0 1 42px;
+    flex: none;
     width: 42px;
     height: 42px;
     line-height: 42px;
   }
 
+  #object-menu .actions {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  /* Stays in reach while the others scroll. */
   #deselect {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    flex: none;
     display: block;
     height: 42px;
     padding: 0 14px;
@@ -1177,7 +1443,7 @@ progress::-moz-progress-bar {
     grid-template-columns: repeat(8, 32px);
   }
 
-  #scenes button {
+  #scenes :is(button, .tile) {
     height: 56px;
   }
 
@@ -1224,7 +1490,7 @@ progress::-moz-progress-bar {
   background: var(--ink) center / cover;
 }
 
-[data-failed] :is(#claude, #view, #console, #scenes, #studio, #plate .actions, #selection, #axes, #object-menu) {
+[data-failed] :is(dialog, #view, #console, #scenes, #studio, #plate .actions, #selection, #axes, #object-menu) {
   display: none;
 }
 

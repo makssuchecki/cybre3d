@@ -27,6 +27,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
+      - run: npm run check
       - run: npm run build
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.ref == 'refs/heads/main'
