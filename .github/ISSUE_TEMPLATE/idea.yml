@@ -1,0 +1,17 @@
+name: An idea
+description: A material, a sky, a scene or something else
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to make with it?
+    validations:
+      required: true
+  - type: textarea
+    id: look
+    attributes:
+      label: How does it improve the look or the presets?
+      description: That is the question every idea has to answer. LATER.md lists what is already planned and what is not.
+    validations:
+      required: true

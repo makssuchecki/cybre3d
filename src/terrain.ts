@@ -98,8 +98,29 @@ export function generateTerrain(seed: number): Float32Array<ArrayBuffer> {
   return heights;
 }
 
-/** Reads a picture as a heightmap: black is just below the water, white is the highest peak. */
-export async function terrainFromImage(file: Blob): Promise<Float32Array<ArrayBuffer>> {
+/** No mountains, only sea. */
+export const flatTerrain = (): Float32Array<ArrayBuffer> =>
+  new Float32Array(TERRAIN_POINTS * TERRAIN_POINTS).fill(SEA_FLOOR);
+
+/** Shrinks a picture to a greyscale PNG with one pixel per height, small enough to keep in a scene file. */
+export async function pictureForTerrain(file: Blob): Promise<string> {
+  const { canvas, context } = await drawPicture(file);
+  const image = context.getImageData(0, 0, TERRAIN_POINTS, TERRAIN_POINTS);
+  const { data } = image;
+  for (let i = 0; i < data.length; i += 4) {
+    data.fill(0.2126 * data[i]! + 0.7152 * data[i + 1]! + 0.0722 * data[i + 2]!, i, i + 3);
+  }
+  context.putImageData(image, 0, 0);
+  const blob = await canvas.convertToBlob({ type: 'image/png' });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function drawPicture(file: Blob) {
   const bitmap = await createImageBitmap(file);
   const canvas = new OffscreenCanvas(TERRAIN_POINTS, TERRAIN_POINTS);
   const context = canvas.getContext('2d', { willReadFrequently: true });
@@ -109,11 +130,29 @@ export async function terrainFromImage(file: Blob): Promise<Float32Array<ArrayBu
   context.imageSmoothingQuality = 'high';
   context.drawImage(bitmap, 0, 0, TERRAIN_POINTS, TERRAIN_POINTS);
   bitmap.close();
+  return { canvas, context };
+}
+
+/** Reads the result of pictureForTerrain: black is just below the water, white is the highest peak. */
+export async function terrainFromPicture(picture: string): Promise<Float32Array<ArrayBuffer>> {
+  let letters = '';
+  try {
+    letters = atob(picture.slice(picture.indexOf(',') + 1));
+  } catch {
+    // Too short for the check below.
+  }
+  const bytes = Uint8Array.from(letters, (letter) => letter.charCodeAt(0));
+  // A PNG starts with its size. A small file can claim a huge picture, which would fill the memory.
+  const header = new DataView(bytes.buffer);
+  if (bytes.length < 24 || header.getUint32(16) !== TERRAIN_POINTS || header.getUint32(20) !== TERRAIN_POINTS) {
+    throw new Error('the picture of its mountains is damaged');
+  }
+  const { context } = await drawPicture(new Blob([bytes], { type: 'image/png' }));
   const { data } = context.getImageData(0, 0, TERRAIN_POINTS, TERRAIN_POINTS);
 
   let levels = new Float32Array(TERRAIN_POINTS * TERRAIN_POINTS);
   for (let i = 0; i < levels.length; i++) {
-    levels[i] = (0.2126 * data[i * 4]! + 0.7152 * data[i * 4 + 1]! + 0.0722 * data[i * 4 + 2]!) / 255;
+    levels[i] = data[i * 4]! / 255;
   }
   // The browser gives 256 grey levels, which would show up as terraces.
   for (let pass = 0; pass < 3; pass++) levels = blur(levels);

@@ -1,7 +1,7 @@
 {
   "name": "cybre3d",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.1.0",
   "license": "MPL-2.0",
   "type": "module",
   "engines": {
@@ -15,7 +15,7 @@
   "devDependencies": {
     "@webgpu/types": "^0.1.74",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   },
   "dependencies": {
     "@fontsource/michroma": "^5.3.1"

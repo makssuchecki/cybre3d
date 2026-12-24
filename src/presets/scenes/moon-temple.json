@@ -1,0 +1,102 @@
+{
+  "format": "cybre3d-scene",
+  "version": 1,
+  "name": "Moon temple",
+  "sky": "night",
+  "mountains": {
+    "seed": 14
+  },
+  "floor": "checker",
+  "camera": {
+    "target": [0, 1.8, 0],
+    "yaw": -0.25,
+    "pitch": 0.03,
+    "distance": 9
+  },
+  "objects": [
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [-2.2, 0.41000000000000003, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [-2.2, 1.2100000000000002, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [-2.2, 2.01, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [-2.2, 2.81, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [2.2, 0.41000000000000003, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [2.2, 1.2100000000000002, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [2.2, 2.01, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [2.2, 2.81, -1.6],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "glass",
+      "center": [-2.2, 3.72, -1.6],
+      "size": 0.5,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "glass",
+      "center": [2.2, 3.72, -1.6],
+      "size": 0.5,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [0, 1.5, -0.6],
+      "size": 1.0,
+      "angle": 0
+    },
+    {
+      "shape": "cube",
+      "material": "gold",
+      "center": [0, 0.26, -0.6],
+      "size": 0.25,
+      "angle": 0.785
+    }
+  ]
+}

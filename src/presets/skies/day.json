@@ -1,0 +1,25 @@
+{
+  "format": "cybre3d-sky",
+  "version": 1,
+  "name": "Day",
+  "sky": {
+    "lightDir": [-0.6, 0.62, 0.5],
+    "lightColor": [1.45, 1.42, 1.35],
+    "ambient": [0.12, 0.12, 0.16],
+    "discRadius": 0.03,
+    "discColor": [1, 1, 0.92],
+    "discPhase": 2,
+    "glow": [0.25, 0.25, 0.2],
+    "glowPower": 40,
+    "stars": 0,
+    "zenith": [0, 0.1, 0.72],
+    "horizon": [0.3, 0.72, 1],
+    "skyCurve": 0.45,
+    "haze": [0.86, 0.96, 1],
+    "hazeAmount": 0.9,
+    "hazeHeight": 0.035,
+    "fogDensity": 0.004,
+    "fogLimit": 0.4,
+    "water": [0, 0.3, 0.5]
+  }
+}

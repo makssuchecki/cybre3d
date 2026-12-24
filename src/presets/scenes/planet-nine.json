@@ -1,0 +1,53 @@
+{
+  "format": "cybre3d-scene",
+  "version": 1,
+  "name": "Planet nine",
+  "sky": "alien",
+  "mountains": {
+    "seed": 33
+  },
+  "floor": null,
+  "camera": {
+    "target": [0, 1.2, 0],
+    "yaw": 0.15,
+    "pitch": 0.1,
+    "distance": 9.5
+  },
+  "objects": [
+    {
+      "shape": "sphere",
+      "material": "alien",
+      "center": [-1.3, 0.9, -1.5],
+      "size": 2.0,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "lava",
+      "center": [2.4, 0.3, 0.6],
+      "size": 0.8,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [1.1, 2.9, -1],
+      "size": 0.55,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "alien",
+      "center": [0.7, -0.05, 2.4],
+      "size": 0.4,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "lava",
+      "center": [-3.6, -0.1, 1.4],
+      "size": 0.35,
+      "angle": 0
+    }
+  ]
+}

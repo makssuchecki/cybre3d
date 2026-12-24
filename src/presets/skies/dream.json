@@ -1,0 +1,25 @@
+{
+  "format": "cybre3d-sky",
+  "version": 1,
+  "name": "Dream",
+  "sky": {
+    "lightDir": [0.7, 0.6, 0.45],
+    "lightColor": [1.35, 1.05, 1.15],
+    "ambient": [0.3, 0.24, 0.42],
+    "discRadius": 0.05,
+    "discColor": [1, 1, 0.9],
+    "discPhase": 2,
+    "glow": [0.3, 0.12, 0.2],
+    "glowPower": 14,
+    "stars": 0,
+    "zenith": [0.32, 0.28, 0.86],
+    "horizon": [1, 0.6, 0.84],
+    "skyCurve": 0.7,
+    "haze": [0.62, 0.98, 0.95],
+    "hazeAmount": 0.95,
+    "hazeHeight": 0.09,
+    "fogDensity": 0.012,
+    "fogLimit": 0.85,
+    "water": [0.1, 0.36, 0.46]
+  }
+}

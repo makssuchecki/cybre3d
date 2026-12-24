@@ -1,7 +1,12 @@
+import type { Mood } from './moods';
+
 export type Vec3 = readonly [number, number, number];
 
-export type Shape = 'sphere' | 'cube';
-export type ObjectMaterial = 'chrome' | 'glass' | 'red';
+export const SHAPES = ['sphere', 'cube'] as const;
+export type Shape = (typeof SHAPES)[number];
+/** In the order of the tray. */
+export const MATERIALS = ['chrome', 'gold', 'glass', 'red', 'checker', 'marble', 'wood', 'alien', 'lava'] as const;
+export type ObjectMaterial = (typeof MATERIALS)[number];
 
 export interface SceneObject {
   shape: Shape;
@@ -21,9 +26,16 @@ export interface Camera {
   distance: number;
 }
 
+/** Where the mountains come from: a random seed, a picture as a data URL, or nowhere. */
+export type Mountains = { seed: number } | { picture: string } | null;
+
 export interface Scene {
   camera: Camera;
+  /** What the floor is made of, or null for open water. */
+  floor: ObjectMaterial | null;
   objects: SceneObject[];
+  sky: Mood;
+  mountains: Mountains;
 }
 
 /** The camera as the shader needs it. right and up reach the edges of the shorter picture side. */
@@ -44,22 +56,34 @@ export const SCENE_BYTES = 64 + MAX_OBJECTS * 32;
 /** Objects stay this far above the floor, so the surfaces of glass and floor never coincide. */
 export const FLOOR_GAP = 0.01;
 
-const SHAPES: readonly Shape[] = ['sphere', 'cube'];
-const MATERIAL_INDEX: Record<ObjectMaterial, number> = { chrome: 1, glass: 2, red: 3 }; // MATERIALS in trace.wgsl
+/** Half the side of the floor. The same as FLOOR in trace.wgsl, as are the two values below. */
+const FLOOR_REACH = 3;
+export const WATER_LEVEL = -0.25;
+const NO_FLOOR = 255;
+/** Place in the MATERIALS array of trace.wgsl. */
+const MATERIAL_INDEX: Record<ObjectMaterial, number> = {
+  chrome: 2,
+  gold: 3,
+  glass: 4,
+  red: 5,
+  checker: 6,
+  marble: 7,
+  wood: 8,
+  alien: 9,
+  lava: 10,
+};
 const TAN_HALF_FOV = 0.4;
 /** Narrower windows than this see more height instead of cutting off the sides. */
 const MIN_ASPECT = 1.3;
 
-export function firstScene(): Scene {
-  return {
-    camera: { target: [0.3, 1.25, 0], yaw: 0, pitch: 0.09, distance: 8.23 },
-    objects: [
-      { shape: 'sphere', material: 'chrome', center: [-0.75, 1.01, 0], size: 1, angle: 0 },
-      { shape: 'cube', material: 'glass', center: [1.65, 0.66, 0.35], size: 0.65, angle: 0.56 },
-      { shape: 'sphere', material: 'red', center: [0.45, 0.36, 2.1], size: 0.35, angle: 0 },
-    ],
-  };
+/** A copy that can be changed without changing the original. */
+export function copyScene(scene: Scene): Scene {
+  return { ...scene, camera: { ...scene.camera }, objects: scene.objects.map((object) => ({ ...object })) };
 }
+
+/** The lowest an object may be: on the floor, or sunk halfway into the water. */
+export const lowestHeight = (object: SceneObject, floor: Scene['floor']): number =>
+  floor === null ? WATER_LEVEL : object.size + FLOOR_GAP;
 
 export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
@@ -135,14 +159,22 @@ export function pickObject(ray: Ray, objects: readonly SceneObject[]): SceneObje
   return picked;
 }
 
+/** Whether the ray comes down on the floor. */
+export function isOnFloor(ray: Ray): boolean {
+  const distance = -ray.origin[1] / ray.dir[1];
+  const [x, , z] = add(ray.origin, scale(ray.dir, distance));
+  return distance > 0 && Math.abs(x) < FLOOR_REACH && Math.abs(z) < FLOOR_REACH;
+}
+
 /** The layout of the Scene struct in trace.wgsl. */
-export function packScene(view: CameraView, objects: readonly SceneObject[]): ArrayBuffer {
+export function packScene(view: CameraView, { objects, floor }: Pick<Scene, 'objects' | 'floor'>): ArrayBuffer {
   const buffer = new ArrayBuffer(SCENE_BYTES);
   const floats = new Float32Array(buffer);
   const integers = new Uint32Array(buffer);
   floats.set(view.position, 0);
   integers[3] = objects.length;
   floats.set(view.right, 4);
+  integers[7] = floor === null ? NO_FLOOR : MATERIAL_INDEX[floor];
   floats.set(view.up, 8);
   floats.set(view.forward, 12);
   objects.forEach((object, i) => {

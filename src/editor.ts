@@ -2,8 +2,9 @@ import type { Mood } from './moods';
 import {
   add,
   dot,
-  firstScene,
-  FLOOR_GAP,
+  isOnFloor,
+  lowestHeight,
+  MATERIALS,
   MAX_OBJECTS,
   normalize,
   pickObject,
@@ -11,14 +12,29 @@ import {
   rayThrough,
   scale,
   viewFrom,
+  WATER_LEVEL,
+  type Camera,
   type CameraView,
   type ObjectMaterial,
+  type Ray,
   type Scene,
   type SceneObject,
   type Shape,
   type Vec3,
 } from './scene';
-import { MATERIAL_NAMES, MATERIALS, SHAPES, thumbnail } from './thumbnails';
+import { thumbnail } from './thumbnails';
+
+const MATERIAL_NAMES: Record<ObjectMaterial, string> = {
+  chrome: 'Chrome',
+  gold: 'Gold',
+  glass: 'Glass',
+  red: 'Red',
+  checker: 'Checkerboard',
+  marble: 'Marble',
+  wood: 'Wood',
+  alien: 'Alien',
+  lava: 'Lava',
+};
 
 const CLICK_DISTANCE = 5; // pixels a pointer may move and still count as a click
 const NEAREST_DRAG = 2;
@@ -33,7 +49,6 @@ const FLY_SPEED = 6; // world units per second
 /** The camera stays this far above the water and the mountains. */
 const WATER_CLEARANCE = 0.4;
 const LAND_CLEARANCE = 1.2;
-const WATER_LEVEL = -0.25; // the same as in trace.wgsl
 /** The camera target stays inside this area, so nobody gets lost at sea. */
 const WORLD = { minX: -50, maxX: 50, maxY: 30, minZ: -100, maxZ: 25 };
 
@@ -42,6 +57,8 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 export interface EditorHost {
   canvas: HTMLCanvasElement;
   scene: Scene;
+  /** Where Reset view goes back to. */
+  getHomeCamera(): Camera;
   getMood(): Mood;
   setLightDir(dir: Vec3): void;
   /** Call after every change to the scene. */
@@ -55,9 +72,19 @@ export interface EditorHost {
 
 const element = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 
+export interface Editor {
+  layout(): void;
+  keepAboveGround(): void;
+  deselect(): void;
+  /** Call after replacing the whole scene. */
+  sceneReplaced(): void;
+}
+
 /** Everything is edited in the picture itself: grab an object, the sun, or the view around them. */
-export function createEditor(host: EditorHost): { layout(): void; keepAboveGround(): void } {
+export function createEditor(host: EditorHost): Editor {
   const { canvas, scene } = host;
+  /** While a picture is being made, the scene waits. */
+  const isLocked = () => document.body.dataset.studio !== undefined;
   const tray = element<HTMLElement>('#objects');
   const overlay = element<SVGSVGElement>('#selection');
   const outlines = document.querySelectorAll<SVGCircleElement>('#selection .outline');
@@ -67,7 +94,14 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
   const menu = element<HTMLElement>('#object-menu');
   const materialButtons = new Map<ObjectMaterial, HTMLButtonElement>();
 
+  const shapeButtons = document.querySelectorAll<HTMLButtonElement>('#shapes button');
+  const floorButton = element<HTMLButtonElement>('#floor');
+
   let selected: SceneObject | undefined;
+  /** Where the floor was clicked, while it is selected. */
+  let floorSpot: Vec3 | undefined;
+  let trayShape: Shape = 'sphere';
+  let floorMaterial: ObjectMaterial = 'checker'; // the one that comes back with the floor button
 
   const view = (): CameraView => viewFrom(scene.camera, canvas.clientWidth / canvas.clientHeight);
   /** Page pixels to the units of rayThrough. */
@@ -87,12 +121,33 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
   /** World length of one page pixel at the given depth. */
   const pixelSize = (depth: number) => (2 * depth * Math.hypot(...view().up)) / canvas.clientHeight;
 
+  /** Beside a circle in the picture, on the side that has room. */
+  const placeMenu = (x: number, y: number, radius: number, shape: Shape, material: ObjectMaterial) => {
+    for (const [each, button] of materialButtons) {
+      button.setAttribute('aria-pressed', String(each === material));
+      const source = thumbnail(shape, each);
+      const image = button.querySelector('img')!;
+      if (!image.src.endsWith(source)) image.src = source;
+    }
+    const { offsetWidth: width, offsetHeight: height } = menu;
+    let left = x + radius + 12;
+    if (left + width > innerWidth - 8) left = x - radius - 12 - width;
+    menu.style.left = `${Math.min(innerWidth - width - 8, Math.max(8, left))}px`;
+    menu.style.top = `${Math.max(8, Math.min(innerHeight - height - 150, y - height / 2))}px`;
+  };
+
   const layout = () => {
-    const center = selected && toPage(selected.center);
-    const visible = selected !== undefined && center !== undefined && center.depth > 0.1;
-    overlay.toggleAttribute('hidden', !visible);
+    floorButton.setAttribute('aria-pressed', String(scene.floor !== null));
+    const center = selected ? toPage(selected.center) : floorSpot && toPage(floorSpot);
+    const visible = center !== undefined && center.depth > 0.1;
+    overlay.toggleAttribute('hidden', !visible || !selected);
     menu.hidden = !visible;
-    if (!selected || !center || !visible) return;
+    menu.classList.toggle('for-floor', !selected);
+    if (!center || !visible) return;
+    if (!selected) {
+      placeMenu(center.x, center.y, 0, 'cube', scene.floor ?? floorMaterial);
+      return;
+    }
 
     const reach = selected.size * (selected.shape === 'cube' ? 1.5 : 1);
     const radius = reach / pixelSize(center.depth) + 6;
@@ -108,21 +163,17 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     stem.setAttribute('y1', String(top));
     stem.setAttribute('y2', String(knob));
     lift.setAttribute('transform', `translate(${center.x} ${knob})`);
-
-    // Beside the object, on the side that has room.
-    const { offsetWidth: width, offsetHeight: height } = menu;
-    let left = center.x + radius + 12;
-    if (left + width > innerWidth - 8) left = center.x - radius - 12 - width;
-    menu.style.left = `${Math.min(innerWidth - width - 8, Math.max(8, left))}px`;
-    menu.style.top = `${Math.min(innerHeight - height - 150, Math.max(8, center.y - height / 2))}px`;
-    for (const [material, button] of materialButtons) {
-      button.setAttribute('aria-pressed', String(material === selected.material));
-      button.querySelector('img')!.src = thumbnail(selected.shape, material);
-    }
+    placeMenu(center.x, center.y, radius, selected.shape, selected.material);
   };
 
   const select = (object: SceneObject | undefined) => {
     selected = object;
+    floorSpot = undefined;
+    layout();
+  };
+  const selectFloor = (spot: Vec3) => {
+    selected = undefined;
+    floorSpot = spot;
     layout();
   };
   const changed = () => {
@@ -159,9 +210,8 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     changed();
   };
 
-  const lowest = (object: SceneObject) => object.size + FLOOR_GAP;
   const place = (object: SceneObject, x: number, y: number, z: number) => {
-    object.center = [x, Math.max(lowest(object), y), z];
+    object.center = [x, Math.max(lowestHeight(object, scene.floor), y), z];
   };
 
   const create = (shape: Shape, material: ObjectMaterial): SceneObject | undefined => {
@@ -174,6 +224,13 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     slideTo(object, canvas.clientWidth / 2, canvas.clientHeight * 0.62);
     scene.objects.push(object);
     return object;
+  };
+  const setFloor = (floor: ObjectMaterial | null) => {
+    if (floor) floorMaterial = floor;
+    else floorSpot = undefined;
+    scene.floor = floor;
+    for (const object of scene.objects) place(object, ...object.center); // up onto the floor
+    changed();
   };
   const remove = (object: SceneObject) => {
     scene.objects.splice(scene.objects.indexOf(object), 1);
@@ -260,13 +317,15 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
   addEventListener('pointerup', liftFinger);
   addEventListener('pointercancel', liftFinger);
 
+  const floorPoint = ({ origin, dir }: Ray): Vec3 => add(origin, scale(dir, -origin[1] / dir[1]));
+
   const isOnSun = (dir: Vec3) => {
     const { lightDir, discRadius } = host.getMood();
     return dot(dir, normalize(lightDir)) > Math.cos(Math.atan(discRadius) * 1.2);
   };
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isLocked()) return;
     if (event.pointerType === 'touch') {
       fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const start = fingers.size === 2 && readFingers();
@@ -301,13 +360,20 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
           scene.camera.pitch = pitch + (move.clientY - event.clientY) * turn;
           cameraTurned();
         },
-        () => select(undefined),
+        () => {
+          if (scene.floor !== null && isOnFloor(ray)) selectFloor(floorPoint(ray));
+          else select(undefined);
+        },
       );
     }
   });
 
   canvas.addEventListener('pointermove', (event) => {
     if (event.buttons) return;
+    if (isLocked()) {
+      canvas.style.cursor = '';
+      return;
+    }
     const ray = rayAt(event.clientX, event.clientY);
     canvas.style.cursor = pickObject(ray, scene.objects) || isOnSun(ray.dir) ? 'grab' : 'move';
   });
@@ -317,6 +383,7 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     'wheel',
     (event) => {
       event.preventDefault();
+      if (isLocked()) return;
       if (wheelTimer) clearTimeout(wheelTimer);
       else host.startMoving();
       wheelTimer = setTimeout(() => {
@@ -349,55 +416,66 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     changed();
   };
 
-  for (const shape of SHAPES) {
-    for (const material of MATERIALS) {
-      const button = document.createElement('button');
+  const trayButtons = new Map<ObjectMaterial, HTMLButtonElement>();
+  const setTrayShape = (shape: Shape) => {
+    trayShape = shape;
+    for (const button of shapeButtons) button.setAttribute('aria-pressed', String(button.dataset.shape === shape));
+    for (const [material, button] of trayButtons) {
       const name = `${MATERIAL_NAMES[material]} ${shape}`;
-      button.type = 'button';
-      button.className = 'lens';
       button.title = `${name}: drag it into the picture`;
       button.setAttribute('aria-label', `Add ${name.toLowerCase()}`);
-      const image = document.createElement('img');
-      image.src = thumbnail(shape, material);
-      image.alt = '';
-      image.draggable = false;
-      button.append(image);
-
-      const addInMiddle = () => {
-        const object = create(shape, material);
-        if (!object) return;
-        select(object);
-        changed();
-      };
-      button.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
-        let object: SceneObject | undefined;
-        let isFull = false;
-        follow(
-          event,
-          (move) => {
-            // A sideways finger is about to scroll the tray.
-            const isSideways = Math.abs(move.clientX - event.clientX) > Math.abs(move.clientY - event.clientY);
-            if (!object && move.pointerType === 'touch' && isSideways) return;
-            if (!object && !isFull) {
-              object = create(shape, material);
-              isFull = !object;
-              select(object);
-            }
-            if (object) slideTo(object, move.clientX, move.clientY + 24);
-          },
-          addInMiddle,
-          // The finger is scrolling the tray after all.
-          () => object && remove(object),
-        );
-      });
-      // Pointers are handled above. A click without a pointer comes from the keyboard.
-      button.addEventListener('click', (event) => {
-        if (event.detail === 0) addInMiddle();
-      });
-      tray.append(button);
+      button.querySelector('img')!.src = thumbnail(shape, material);
     }
+  };
+  for (const material of MATERIALS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'lens';
+    const image = document.createElement('img');
+    image.alt = '';
+    image.draggable = false;
+    button.append(image);
+
+    const addInMiddle = () => {
+      const object = create(trayShape, material);
+      if (!object) return;
+      select(object);
+      changed();
+    };
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      let object: SceneObject | undefined;
+      let isFull = false;
+      follow(
+        event,
+        (move) => {
+          // A sideways finger is about to scroll the tray.
+          const isSideways = Math.abs(move.clientX - event.clientX) > Math.abs(move.clientY - event.clientY);
+          if (!object && move.pointerType === 'touch' && isSideways) return;
+          if (!object && !isFull) {
+            object = create(trayShape, material);
+            isFull = !object;
+            select(object);
+          }
+          if (object) slideTo(object, move.clientX, move.clientY + 24);
+        },
+        addInMiddle,
+        // The finger is scrolling the tray after all.
+        () => object && remove(object),
+      );
+    });
+    // Pointers are handled above. A click without a pointer comes from the keyboard.
+    button.addEventListener('click', (event) => {
+      if (event.detail === 0) addInMiddle();
+    });
+    trayButtons.set(material, button);
+    tray.append(button);
   }
+  for (const button of shapeButtons) {
+    button.addEventListener('click', () => setTrayShape(button.dataset.shape === 'cube' ? 'cube' : 'sphere'));
+  }
+  setTrayShape(trayShape);
+  floorButton.addEventListener('click', () => setFloor(scene.floor === null ? floorMaterial : null));
 
   const materials = element<HTMLElement>('#object-menu .materials');
   for (const material of MATERIALS) {
@@ -411,16 +489,22 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     image.draggable = false;
     button.append(image);
     button.addEventListener('click', () => {
-      if (!selected) return;
-      selected.material = material;
-      changed();
+      if (selected) {
+        selected.material = material;
+        changed();
+      } else if (floorSpot) {
+        setFloor(material);
+      }
     });
     materialButtons.set(material, button);
     materials.append(button);
   }
   element('#smaller').addEventListener('click', () => resize(1 / SIZE_STEP));
   element('#larger').addEventListener('click', () => resize(SIZE_STEP));
-  element('#remove').addEventListener('click', () => selected && remove(selected));
+  element('#remove').addEventListener('click', () => {
+    if (selected) remove(selected);
+    else setFloor(null);
+  });
 
   // Flying: W A S D along the view, Q and E down and up, for as long as a key is held.
   const flyKeys: Record<string, Vec3> = {
@@ -448,7 +532,7 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
     requestAnimationFrame(fly);
   };
   addEventListener('keydown', (event) => {
-    if (!(event.code in flyKeys) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isLocked() || !(event.code in flyKeys) || event.ctrlKey || event.metaKey || event.altKey) return;
     const isFlying = held.size > 0;
     held.add(event.code);
     if (isFlying) return;
@@ -460,12 +544,13 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
   addEventListener('blur', () => held.clear());
 
   resetView.addEventListener('click', () => {
-    scene.camera = firstScene().camera;
+    scene.camera = { ...host.getHomeCamera() };
     changed();
     resetView.hidden = true;
   });
 
   addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && floorSpot) select(undefined);
     if (!selected || event.ctrlKey || event.metaKey || event.altKey) return;
     // Arrows follow the camera, snapped to the nearest side of the board.
     const quarter = Math.round(scene.camera.yaw / (Math.PI / 2)) * (Math.PI / 2);
@@ -496,6 +581,12 @@ export function createEditor(host: EditorHost): { layout(): void; keepAboveGroun
   layout();
   return {
     layout,
+    deselect: () => select(undefined),
+    sceneReplaced: () => {
+      select(undefined);
+      resetView.hidden = true;
+      if (scene.floor) floorMaterial = scene.floor;
+    },
     keepAboveGround: () => {
       const wasHidden = resetView.hidden;
       const before = scene.camera.target;

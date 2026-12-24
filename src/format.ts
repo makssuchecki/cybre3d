@@ -1,0 +1,124 @@
+import { isSkyId, SKIES } from './skies';
+import { MOOD_SCALARS, MOOD_VECTORS, type Mood } from './moods';
+import {
+  copyScene,
+  lowestHeight,
+  MATERIALS,
+  MAX_OBJECTS,
+  SHAPES,
+  type Mountains,
+  type Scene,
+  type SceneObject,
+  type Vec3,
+} from './scene';
+
+// Scene files, described in docs/format.md. Raise the version when an older
+// CYBRE3D could no longer read a new file correctly.
+const SCENE_FORMAT = 'cybre3d-scene';
+const VERSION = 1;
+
+const PICTURE_START = 'data:image/png;base64,';
+
+type Fields = Record<string, unknown>;
+
+/** Every message is shown to the person who opened the file. */
+function fieldsOf(value: unknown, where: string): Fields {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${where} is missing`);
+  return value as Fields;
+}
+
+function numberOf(value: unknown, where: string, low = -1000, high = 1000): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${where} is not a number`);
+  return Math.min(high, Math.max(low, value));
+}
+
+function vectorOf(value: unknown, where: string, low?: number, high?: number): Vec3 {
+  if (!Array.isArray(value) || value.length !== 3) throw new Error(`${where} is not a list of three numbers`);
+  const [x, y, z] = value.map((part) => numberOf(part, where, low, high));
+  return [x!, y!, z!];
+}
+
+function choiceOf<T extends string>(value: unknown, choices: readonly T[], where: string): T {
+  const choice = choices.find((one) => one === value);
+  if (choice === undefined) throw new Error(`${where} is "${String(value).slice(0, 40)}", which this version does not know`);
+  return choice;
+}
+
+function skyOf(value: unknown): Mood {
+  if (typeof value === 'string') {
+    if (!isSkyId(value)) throw new Error(`the sky is "${value.slice(0, 40)}", which this version does not know`);
+    return SKIES[value].sky;
+  }
+  const fields = fieldsOf(value, 'the sky');
+  const sky: Record<string, number | Vec3> = {};
+  for (const key of MOOD_VECTORS) sky[key] = vectorOf(fields[key], `sky ${key}`, -10, 10);
+  for (const key of MOOD_SCALARS) sky[key] = numberOf(fields[key], `sky ${key}`, 0, 1000);
+  // Values that the renderer divides by, or that must point somewhere.
+  if (Math.hypot(...(sky.lightDir as Vec3)) < 1e-3) throw new Error('sky lightDir has no direction');
+  for (const key of ['discRadius', 'hazeHeight', 'skyCurve']) sky[key] = Math.max(1e-3, sky[key] as number);
+  return sky as unknown as Mood;
+}
+
+function mountainsOf(value: unknown): Mountains {
+  if (value === null) return null;
+  const fields = fieldsOf(value, 'the list of mountains');
+  // Only pictures inside the file: opening a scene must never fetch anything.
+  if (typeof fields.picture === 'string' && fields.picture.startsWith(PICTURE_START)) {
+    return { picture: fields.picture };
+  }
+  return { seed: Math.round(numberOf(fields.seed, 'the seed of the mountains', 0, 2 ** 31)) };
+}
+
+function objectOf(value: unknown, floor: Scene['floor'], index: number): SceneObject {
+  const where = `object ${index + 1}`;
+  const fields = fieldsOf(value, where);
+  const object: SceneObject = {
+    shape: choiceOf(fields.shape, SHAPES, `the shape of ${where}`),
+    material: choiceOf(fields.material, MATERIALS, `the material of ${where}`),
+    center: vectorOf(fields.center, `the place of ${where}`, -200, 200),
+    size: numberOf(fields.size, `the size of ${where}`, 0.05, 10),
+    angle: numberOf(fields.angle ?? 0, `the angle of ${where}`),
+  };
+  const [x, y, z] = object.center;
+  object.center = [x, Math.max(lowestHeight(object, floor), y), z];
+  return object;
+}
+
+/** Reads a scene that is already parsed. Throws an Error that says what is wrong with it. */
+export function readScene(file: unknown): Scene {
+  const fields = fieldsOf(file, 'the scene');
+  if (fields.format !== SCENE_FORMAT) throw new Error('this is not a CYBRE3D scene');
+  if (numberOf(fields.version, 'the version') > VERSION) throw new Error('it was made with a newer CYBRE3D');
+
+  const camera = fieldsOf(fields.camera, 'the camera');
+  const floor = fields.floor === null ? null : choiceOf(fields.floor, MATERIALS, 'the floor');
+  if (!Array.isArray(fields.objects)) throw new Error('the list of objects is missing');
+  if (fields.objects.length > MAX_OBJECTS) throw new Error(`it has more than ${MAX_OBJECTS} objects`);
+  return {
+    camera: {
+      target: vectorOf(camera.target, 'the camera target', -200, 200),
+      yaw: numberOf(camera.yaw, 'the camera yaw'),
+      pitch: numberOf(camera.pitch, 'the camera pitch', -1.5, 1.5),
+      distance: numberOf(camera.distance, 'the camera distance', 0.1, 200),
+    },
+    floor,
+    objects: fields.objects.map((object, i) => objectOf(object, floor, i)),
+    sky: skyOf(fields.sky),
+    mountains: mountainsOf(fields.mountains),
+  };
+}
+
+/** Reads the text of a scene file from anywhere. Throws an Error that says what is wrong with it. */
+export function parseScene(text: string): Scene {
+  let file: unknown;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    throw new Error('this is not a CYBRE3D scene');
+  }
+  return readScene(file);
+}
+
+export function writeScene(scene: Scene): string {
+  return `${JSON.stringify({ format: SCENE_FORMAT, version: VERSION, ...copyScene(scene) }, null, 2)}\n`;
+}

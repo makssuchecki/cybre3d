@@ -1,0 +1,25 @@
+{
+  "format": "cybre3d-sky",
+  "version": 1,
+  "name": "Sunset",
+  "sky": {
+    "lightDir": [-0.34, 0.075, -1],
+    "lightColor": [2.4, 1.25, 0.5],
+    "ambient": [0.38, 0.17, 0.36],
+    "discRadius": 0.06,
+    "discColor": [1, 0.92, 0.45],
+    "discPhase": 2,
+    "glow": [0.75, 0.32, 0],
+    "glowPower": 24,
+    "stars": 0,
+    "zenith": [0.16, 0.02, 0.42],
+    "horizon": [0.98, 0.26, 0.42],
+    "skyCurve": 0.6,
+    "haze": [1, 0.52, 0.2],
+    "hazeAmount": 0.9,
+    "hazeHeight": 0.06,
+    "fogDensity": 0.008,
+    "fogLimit": 0.7,
+    "water": [0.2, 0.02, 0.24]
+  }
+}

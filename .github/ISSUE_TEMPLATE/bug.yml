@@ -1,0 +1,18 @@
+name: Something is broken
+description: It crashes, looks wrong or does not react
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps a lot. If one scene causes it, save the scene and paste the file here.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 143 on Windows 11, Intel UHD 620
+    validations:
+      required: true

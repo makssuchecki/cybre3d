@@ -5,6 +5,7 @@
 struct Frame {
   size: vec2u,
   sampleIndex: u32,
+  firstRow: u32,
 }
 
 // Described in moods.ts, which also sets the order of the fields.
@@ -32,6 +33,7 @@ struct Mood {
 struct Material {
   color: vec3f, // diffuse colour, or the tint of chrome and glass
   kind: u32,
+  mirror: f32, // how much a polished surface reflects, chrome and glass set their own
 }
 
 // Packed by scene.ts.
@@ -47,6 +49,7 @@ struct Scene {
   cameraPos: vec3f,
   objectCount: u32,
   right: vec3f,
+  floorMaterial: u32, // NO_FLOOR when the objects stand in open water
   up: vec3f,
   forward: vec3f,
   objects: array<SceneObject, 16>,
@@ -57,13 +60,13 @@ struct Box {
   center: vec3f,
   halfSize: vec3f,
   turn: vec2f, // cosine and sine of the angle
-  material: u32,
 }
 
 struct Hit {
   distance: f32, // NO_HIT when the ray meets nothing
   normal: vec3f, // points out of the object
   material: u32,
+  object: i32, // index in the scene, or NO_OBJECT
 }
 
 struct Ray {
@@ -84,6 +87,8 @@ struct Ray {
 @group(0) @binding(5) var<uniform> scene: Scene;
 
 const NO_HIT = -1.0;
+const NO_OBJECT = -1;
+const NO_FLOOR = 255u;
 const EPSILON = 1e-3;
 
 // How many times light may bounce or pass through a surface.
@@ -103,25 +108,22 @@ const GLASS = 2u;
 const CHECKER = 3u;
 const WATER = 4u;
 const ROCK = 5u;
+const MARBLE = 6u;
+const WOOD = 7u;
+const ALIEN = 8u;
+const LAVA = 9u;
 
 const WATER_MATERIAL = 0u;
-const MATERIALS = array(
-  Material(vec3f(1.0), WATER),
-  Material(vec3f(0.94, 0.95, 0.98), CHROME),
-  Material(vec3f(0.90, 0.99, 0.97), GLASS),
-  Material(vec3f(1.0, 0.16, 0.10), GLOSSY),
-  Material(vec3f(1.0), CHECKER),
-  Material(vec3f(1.0), ROCK),
-);
+const TERRAIN_MATERIAL = 1u;
+const GLASS_MATERIAL = 4u;
 const CHECKER_LIGHT = vec3f(1.0, 1.0, 1.0);
 const CHECKER_DARK = vec3f(0.05, 0.03, 0.10);
 
 const SPHERE = 0u; // the other shape is a cube
 
-// The checkerboard: a slab that stands in the water, with its top at y = 0.
-const FLOOR = Box(vec3f(0.0, -0.5, 0.0), vec3f(3.0, 0.5, 3.0), vec2f(1.0, 0.0), 4u);
+// The floor: a slab that stands in the water, with its top at y = 0.
+const FLOOR = Box(vec3f(0.0, -0.5, 0.0), vec3f(3.0, 0.5, 3.0), vec2f(1.0, 0.0));
 
-const TERRAIN_MATERIAL = 5u;
 const TERRAIN_CORNER = vec2f(-40.0, -92.0); // x and z of the first corner, the same as in terrain.ts
 const TERRAIN_SIZE = 80.0;
 const MAX_TERRAIN_STEPS = 400;
@@ -176,7 +178,7 @@ fn hitObject(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
     let t = hitSphere(origin, dir, object.center, object.size);
     return vec4f((origin + dir * t - object.center) / object.size, t);
   }
-  return hitBox(origin, dir, Box(object.center, vec3f(object.size), object.turn, object.material));
+  return hitBox(origin, dir, Box(object.center, vec3f(object.size), object.turn));
 }
 
 // Infinite plane.
@@ -290,22 +292,24 @@ fn isCloser(t: f32, hit: Hit) -> bool {
 }
 
 fn findHit(origin: vec3f, dir: vec3f) -> Hit {
-  var hit = Hit(hitWater(origin, dir), vec3f(0.0, 1.0, 0.0), WATER_MATERIAL);
+  var hit = Hit(hitWater(origin, dir), vec3f(0.0, 1.0, 0.0), WATER_MATERIAL, NO_OBJECT);
   for (var i = 0u; i < scene.objectCount; i++) {
     let found = hitObject(origin, dir, i);
-    if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material); }
+    if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material, i32(i)); }
   }
-  let board = hitBox(origin, dir, FLOOR);
-  if (isCloser(board.w, hit)) { hit = Hit(board.w, board.xyz, FLOOR.material); }
+  if (scene.floorMaterial != NO_FLOOR) {
+    let board = hitBox(origin, dir, FLOOR);
+    if (isCloser(board.w, hit)) { hit = Hit(board.w, board.xyz, scene.floorMaterial, NO_OBJECT); }
+  }
   let terrain = hitTerrain(origin, dir, select(1e9, hit.distance, hit.distance > 0.0));
   if (terrain > 0.0) {
-    hit = Hit(terrain, terrainNormal(origin + dir * terrain), TERRAIN_MATERIAL);
+    hit = Hit(terrain, terrainNormal(origin + dir * terrain), TERRAIN_MATERIAL, NO_OBJECT);
   }
   return hit;
 }
 
 fn shadowOf(material: u32) -> f32 {
-  return select(0.0, GLASS_SHADOW, MATERIALS[material].kind == GLASS);
+  return select(0.0, GLASS_SHADOW, material == GLASS_MATERIAL);
 }
 
 // How much sun or moon reaches a point: one ray, so every shadow has a hard edge.
@@ -316,7 +320,9 @@ fn directLight(origin: vec3f, sun: vec3f) -> f32 {
   for (var i = 0u; i < scene.objectCount; i++) {
     if (hitObject(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
   }
-  if (hitBox(origin, sun, FLOOR).w > 0.0) { light = 0.0; }
+  if (scene.floorMaterial != NO_FLOOR && hitBox(origin, sun, FLOOR).w > 0.0) {
+    light *= shadowOf(scene.floorMaterial);
+  }
   if (light > 0.0 && hitTerrain(origin, sun, 1e9) >= 0.0) { light = 0.0; }
   return light;
 }
@@ -384,11 +390,6 @@ fn waterNormal(point: vec3f, distance: f32) -> vec3f {
   return normalize(vec3f(-slope.x, 1.0, -slope.y));
 }
 
-fn checker(point: vec3f) -> vec3f {
-  let tile = vec2i(floor(point.xz));
-  return select(CHECKER_LIGHT, CHECKER_DARK, ((tile.x + tile.y) & 1) == 1);
-}
-
 fn noise(p: vec3f) -> f32 {
   let cell = floor(p);
   let f = fract(p);
@@ -399,6 +400,128 @@ fn noise(p: vec3f) -> f32 {
   let x01 = mix(hash(c + vec3f(0.0, 0.0, 1.0)).x, hash(c + vec3f(1.0, 0.0, 1.0)).x, u.x);
   let x11 = mix(hash(c + vec3f(0.0, 1.0, 1.0)).x, hash(c + vec3f(1.0, 1.0, 1.0)).x, u.x);
   return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+
+// Several octaves of noise, 0 to 1.
+fn clouds(point: vec3f) -> f32 {
+  var p = point;
+  var sum = 0.0;
+  var strength = 0.5;
+  for (var i = 0; i < 4; i++) {
+    sum += strength * noise(p);
+    p = p.yzx * 2.03 + 7.1;
+    strength *= 0.5;
+  }
+  return sum / 0.9375;
+}
+
+fn checker(p: vec3f) -> vec3f {
+  let tile = vec3i(floor(p));
+  return select(CHECKER_LIGHT, CHECKER_DARK, ((tile.x + tile.y + tile.z) & 1) == 1);
+}
+
+fn marble(p: vec3f) -> vec3f {
+  let bend = clouds(p * 0.7);
+  let vein = abs(sin((p.x + 0.7 * p.y + 0.5 * p.z) * 1.1 + 8.0 * bend));
+  let color = mix(vec3f(0.20, 0.23, 0.34), vec3f(0.95, 0.94, 0.92), pow(vein, 0.45));
+  return color * (0.86 + 0.2 * noise(p * 5.0));
+}
+
+// Rings around a trunk that stands a little crooked.
+fn wood(p: vec3f) -> vec3f {
+  let trunk = p.xz + vec2f(0.35, 0.2) * p.y + vec2f(0.5, 0.3);
+  let ring = fract(length(trunk) * 5.0 + 1.4 * noise(p * vec3f(1.5, 0.6, 1.5)));
+  let grain = noise(p * vec3f(26.0, 2.0, 26.0));
+  let color = mix(vec3f(0.80, 0.46, 0.18), vec3f(0.36, 0.15, 0.05), smoothstep(0.15, 0.9, ring) * smoothstep(1.0, 0.92, ring));
+  return color * (0.8 + 0.35 * grain);
+}
+
+// Bands of colour that no mineral has.
+fn alien(p: vec3f) -> vec3f {
+  let n = clouds(p * 1.5);
+  let bands = 0.5 + 0.5 * cos(6.2832 * (2.6 * n + vec3f(0.62, 0.05, 0.42)));
+  let ridge = smoothstep(0.0, 0.16, abs(fract(n * 7.0) - 0.5));
+  return (0.1 + 1.1 * bands) * mix(0.35, 1.0, ridge);
+}
+
+// Where the crust is open: 1 in the middle of a crack.
+fn lavaCrack(p: vec3f) -> f32 {
+  let n = clouds(p * 1.9);
+  return smoothstep(0.085, 0.0, abs(n - 0.5));
+}
+
+// The numbers are the same as MATERIAL_INDEX in scene.ts. A switch, because
+// some graphics cards copy a whole constant array for every look into it.
+fn materialOf(index: u32) -> Material {
+  switch (index) {
+    case WATER_MATERIAL: { return Material(vec3f(1.0), WATER, 0.0); }
+    case TERRAIN_MATERIAL: { return Material(vec3f(1.0), ROCK, 0.0); }
+    case 2u: { return Material(vec3f(0.94, 0.95, 0.98), CHROME, 0.0); }
+    case 3u: { return Material(vec3f(1.0, 0.74, 0.28), CHROME, 0.0); } // gold
+    case GLASS_MATERIAL: { return Material(vec3f(0.90, 0.99, 0.97), GLASS, 0.0); }
+    case 5u: { return Material(vec3f(1.0, 0.16, 0.10), GLOSSY, 0.0); } // red
+    case 6u: { return Material(vec3f(1.0), CHECKER, 0.0); }
+    case 7u: { return Material(vec3f(1.0), MARBLE, 0.14); }
+    case 8u: { return Material(vec3f(1.0), WOOD, 0.05); }
+    case 9u: { return Material(vec3f(1.0), ALIEN, 0.10); }
+    default: { return Material(vec3f(1.0), LAVA, 0.0); }
+  }
+}
+
+// p is in the object's own space, so the pattern moves and turns with it.
+fn colorOf(material: Material, p: vec3f) -> vec3f {
+  switch (material.kind) {
+    case CHECKER: { return checker(p); }
+    case MARBLE: { return marble(p); }
+    case WOOD: { return wood(p); }
+    case ALIEN: { return alien(p); }
+    case LAVA: { return vec3f(0.13, 0.09, 0.09) * (0.5 + noise(p * 9.0)); }
+    default: { return material.color; }
+  }
+}
+
+fn lavaGlow(p: vec3f) -> vec3f {
+  let crack = lavaCrack(p);
+  return crack * mix(vec3f(0.9, 0.08, 0.0), vec3f(1.0, 0.75, 0.15), crack * crack);
+}
+
+// Dents the surface of the rough materials. Only the shading changes.
+fn bumped(kind: u32, p: vec3f, normal: vec3f) -> vec3f {
+  let step = 0.02;
+  var slope = vec3f(0.0);
+  for (var axis = 0; axis < 3; axis++) {
+    var side = vec3f(0.0);
+    side[axis] = step;
+    if (kind == ALIEN) {
+      slope[axis] = clouds((p + side) * 1.5) - clouds((p - side) * 1.5);
+    } else {
+      slope[axis] = lavaCrack(p - side) - lavaCrack(p + side);
+    }
+  }
+  slope *= select(0.10, 0.5, kind == ALIEN) / (2.0 * step);
+  return normalize(normal - 0.5 * (slope - normal * dot(slope, normal)));
+}
+
+// Directions in the world and in the object's own space.
+fn turnedBack(hit: Hit, v: vec3f) -> vec3f {
+  if (hit.object == NO_OBJECT) { return v; }
+  let turn = scene.objects[hit.object].turn;
+  return turnY(v, vec2f(turn.x, -turn.y));
+}
+
+fn turned(hit: Hit, v: vec3f) -> vec3f {
+  if (hit.object == NO_OBJECT) { return v; }
+  return turnY(v, scene.objects[hit.object].turn);
+}
+
+// Position in the pattern of a material. One unit is half the size of an
+// object, or one tile of the floor.
+fn patternPosition(hit: Hit, point: vec3f) -> vec3f {
+  // Just below the surface, or a face between two tiles would flicker.
+  let inner = point - hit.normal * EPSILON;
+  if (hit.object == NO_OBJECT) { return inner + vec3f(0.0, 1.0, 0.0); }
+  let object = scene.objects[hit.object];
+  return turnedBack(hit, inner - object.center) * 2.0 / object.size;
 }
 
 // Colour by height and slope: sand at the water, then grass, banded rock on
@@ -454,7 +577,7 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
       continue;
     }
 
-    let material = MATERIALS[hit.material];
+    let material = materialOf(hit.material);
     let isWater = material.kind == WATER;
     var point = ray.origin + ray.dir * hit.distance;
     if (isWater) { point.y = WATER_LEVEL; } // exact, even far away
@@ -466,8 +589,16 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
     let above = point + select(hit.normal, -hit.normal, isInside) * gap;
     var normal = select(hit.normal, -hit.normal, isInside);
     if (isWater) { normal = waterNormal(point, hit.distance); }
+    let pattern = patternPosition(hit, point);
+    if (material.kind == ALIEN || material.kind == LAVA) {
+      normal = turned(hit, bumped(material.kind, pattern, turnedBack(hit, normal)));
+    }
     var mirrored = reflect(ray.dir, normal);
     if (isWater) { mirrored = normalize(vec3f(mirrored.x, abs(mirrored.y), mirrored.z)); }
+    if (material.mirror > 0.0) {
+      // A dent can send the reflection into the object. Turn it back out.
+      mirrored = normalize(mirrored - 1.01 * min(dot(mirrored, hit.normal), 0.0) * hit.normal);
+    }
 
     // There is no fog inside glass.
     if (!isInside) {
@@ -484,13 +615,18 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
       if (facing > 0.0) { light = directLight(above, sun); }
 
       if (material.kind != CHROME && material.kind != GLASS) {
-        var base = material.color;
-        if (material.kind == CHECKER) { base = checker(point - hit.normal * EPSILON); }
-        if (material.kind == ROCK) { base = rock(point, hit.normal); }
-        if (isWater) { base = mood.water * (1.0 - waterMirror); }
+        var base: vec3f;
+        if (material.kind == ROCK) {
+          base = rock(point, hit.normal);
+        } else if (isWater) {
+          base = mood.water * (1.0 - waterMirror);
+        } else {
+          base = colorOf(material, pattern) * (1.0 - material.mirror);
+        }
         color += ray.weight * base * (mood.ambient + mood.lightColor * light * max(facing, 0.0));
+        if (material.kind == LAVA) { color += ray.weight * lavaGlow(pattern); }
       }
-      if (material.kind == CHROME || material.kind == GLASS || material.kind == GLOSSY) {
+      if (material.kind == CHROME || material.kind == GLASS || material.kind == GLOSSY || material.mirror > 0.0) {
         color += ray.weight * mood.lightColor * light * pow(max(dot(mirrored, sun), 0.0), SHININESS);
       }
     }
@@ -502,6 +638,8 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
         next.weight = ray.weight * material.color;
       } else if (isWater) {
         next.weight = ray.weight * waterMirror;
+      } else if (material.mirror > 0.0) {
+        next.weight = ray.weight * material.mirror;
       } else if (material.kind == GLASS) {
         let eta = select(1.0 / GLASS_IOR, GLASS_IOR, isInside);
         let reflected = fresnel(-dot(ray.dir, normal), eta);
@@ -537,15 +675,16 @@ fn jitter(index: u32) -> vec2f {
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (any(id.xy >= frame.size)) { return; }
+  let at = vec2u(id.x, id.y + frame.firstRow);
+  if (any(at >= frame.size)) { return; }
 
   let size = vec2f(frame.size);
-  let film = (2.0 * (vec2f(id.xy) + jitter(frame.sampleIndex)) - size) / size.y;
+  let film = (2.0 * (vec2f(at) + jitter(frame.sampleIndex)) - size) / size.y;
 
   let dir = normalize(scene.forward + film.x * scene.right - film.y * scene.up);
 
   let color = vec4f(trace(scene.cameraPos, dir), 1.0);
-  let pixel = id.y * frame.size.x + id.x;
+  let pixel = at.y * frame.size.x + at.x;
   if (frame.sampleIndex == 0u) {
     accum[pixel] = color;
   } else {

@@ -1,0 +1,53 @@
+{
+  "format": "cybre3d-scene",
+  "version": 1,
+  "name": "Golden hour",
+  "sky": "sunset",
+  "mountains": {
+    "seed": 21
+  },
+  "floor": "marble",
+  "camera": {
+    "target": [0, 1.6, 0],
+    "yaw": 0.06,
+    "pitch": 0.04,
+    "distance": 8.6
+  },
+  "objects": [
+    {
+      "shape": "cube",
+      "material": "marble",
+      "center": [0, 0.76, 0],
+      "size": 0.75,
+      "angle": 0.5
+    },
+    {
+      "shape": "sphere",
+      "material": "gold",
+      "center": [0, 2.62, 0],
+      "size": 1.1,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [-2.1, 0.46, 1.0],
+      "size": 0.45,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "gold",
+      "center": [2.0, 0.36, 1.5],
+      "size": 0.35,
+      "angle": 0
+    },
+    {
+      "shape": "sphere",
+      "material": "glass",
+      "center": [1.5, 0.31, 2.4],
+      "size": 0.3,
+      "angle": 0
+    }
+  ]
+}

@@ -4,7 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>CYBRE3D</title>
-    <link rel="icon" href="data:," />
+    <meta name="description" content="Chrome spheres, fractal mountains and impossible skies, in your browser. A small 3D program with the look of the 1990s." />
+    <meta name="referrer" content="no-referrer" />
+    <meta property="og:title" content="CYBRE3D" />
+    <meta property="og:description" content="Chrome spheres, fractal mountains and impossible skies, in your browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://makssuchecki.github.io/cybre3d/" />
+    <meta property="og:image" content="https://makssuchecki.github.io/cybre3d/preview.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/src/thumbnails/sphere-chrome.png" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -30,27 +38,38 @@
       </div>
     </div>
 
-    <header id="plate" class="gel">
-      <h1>CYBRE3D</h1>
-      <p id="message" role="status">Starting…</p>
-      <button id="reset-view" type="button" hidden>Reset view</button>
-    </header>
+    <div id="top">
+      <header id="plate" class="gel">
+        <h1>CYBRE3D</h1>
+        <p id="message" role="status">Starting…</p>
+        <div class="actions">
+          <button id="reset-view" type="button" hidden>Reset view</button>
+          <button id="undo" type="button" disabled>Undo</button>
+          <label>Open<input id="open-scene" class="file" type="file" accept=".json,application/json" /></label>
+          <button id="save-scene" type="button">Save</button>
+        </div>
+      </header>
+      <nav id="scenes" aria-label="Ready scenes"></nav>
+    </div>
 
     <div id="console">
-      <div id="display" class="gel pod">
-        <div class="lcd">
-          <span id="progress-text">0%</span>
-          <progress id="progress" max="100" value="0" aria-label="Rendering"></progress>
-        </div>
+      <div class="gel pod">
+        <button id="open-studio" class="lcd" type="button">Render picture</button>
       </div>
       <div id="deck" class="gel">
-        <div id="objects" class="wells" role="group" aria-label="Objects"></div>
-        <div id="moods" class="wells" role="group" aria-label="Sky">
-          <button class="lens" type="button" data-mood="day"><span>Day</span></button>
-          <button class="lens" type="button" data-mood="sunset"><span>Sunset</span></button>
-          <button class="lens" type="button" data-mood="night"><span>Night</span></button>
-          <button class="lens" type="button" data-mood="fog"><span>Fog</span></button>
+        <div id="shapes" role="group" aria-label="Shape of new objects">
+          <button type="button" data-shape="sphere">Spheres</button>
+          <button type="button" data-shape="cube">Cubes</button>
         </div>
+        <div id="objects" class="wells" role="group" aria-label="Objects"></div>
+        <button id="floor" class="lens" type="button" title="Floor on or off">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path class="tile" d="M0 0h48v48H0z" />
+            <path d="M12 12h12v12H12zM24 24h12v12H24zM36 12h12v12H36zM0 24h12v12H0zM24 0h12v12H24zM12 36h12v12H12zM0 0h12v12H0zM36 36h12v12H36z" />
+          </svg>
+          <span>Floor</span>
+        </button>
+        <div id="moods" class="wells" role="group" aria-label="Sky"></div>
       </div>
       <div id="land" class="gel pod" role="group" aria-label="Mountains">
         <button id="new-mountains" type="button">
@@ -59,10 +78,32 @@
         </button>
         <label id="import">
           From picture
-          <input id="heightmap" type="file" accept="image/png,image/*" />
+          <input id="heightmap" class="file" type="file" accept="image/png,image/*" />
         </label>
       </div>
     </div>
+
+    <section id="studio" class="gel" aria-label="Render a picture" hidden>
+      <fieldset>
+        <legend>Size</legend>
+        <div id="formats" class="choice"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Quality</legend>
+        <div id="qualities" class="choice"></div>
+      </fieldset>
+      <fieldset>
+        <label id="sign"><input id="signature" type="checkbox" checked /> Sign it “made with CYBRE3D”</label>
+      </fieldset>
+      <div class="lcd">
+        <p id="studio-note" role="status"></p>
+        <progress max="1" value="0" aria-label="Rendering" hidden></progress>
+      </div>
+      <div class="actions">
+        <button id="leave-studio" type="button">Back to scene</button>
+        <button id="start-render" type="button">Render and save</button>
+      </div>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

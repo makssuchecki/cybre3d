@@ -3,6 +3,7 @@
 struct Frame {
   size: vec2u,
   sampleIndex: u32,
+  firstRow: u32,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
