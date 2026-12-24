@@ -1,13 +1,17 @@
 import '@fontsource/michroma';
+import { createClaude } from './claude';
 import { createEditor } from './editor';
 import { parseScene, writeScene } from './format';
 import { createHistory } from './history';
+import { hasMotion } from './motion';
+import { isSceneLink, linkFrom, sceneFromLink } from './link';
 import type { Mood } from './moods';
 import { createRenderer } from './renderer';
-import { copyScene, type Mountains, type Scene, type Vec3 } from './scene';
+import { copyScene, viewFrom, WATER_LEVEL, type Mountains, type Scene, type Vec3 } from './scene';
 import { SCENES } from './scenes';
 import { isSkyId, SKIES, SKY_IDS, type SkyId } from './skies';
 import { createStudio, download } from './studio';
+import { surprise } from './surprise';
 import { flatTerrain, generateTerrain, pictureForTerrain, terrainFromPicture, terrainHeight } from './terrain';
 import { createViewer } from './viewer';
 
@@ -61,7 +65,28 @@ async function start() {
   let homeCamera = opening.scene.camera;
   let heights = await heightsOf(scene.mountains);
 
-  const viewer = createViewer(canvas, renderer, scene);
+  const playButton = element<HTMLButtonElement>('#play');
+  const viewer = createViewer(canvas, renderer, scene, {
+    onPlaying: (isPlaying) => {
+      document.body.toggleAttribute('data-playing', isPlaying);
+      playButton.textContent = isPlaying ? 'Pause' : 'Play';
+    },
+    clearGround: (camera) => {
+      const [x, y, z] = viewFrom(camera, 1).position;
+      const missing = Math.max(WATER_LEVEL + 0.4, terrainHeight(heights, x, z) + 1.2) - y;
+      if (missing > 0) camera.target = [camera.target[0], camera.target[1] + missing, camera.target[2]];
+    },
+  });
+  const markMotion = () => {
+    playButton.hidden = !hasMotion(scene);
+    if (playButton.hidden) viewer.pause();
+  };
+  playButton.addEventListener('click', () => {
+    if (document.body.dataset.playing === undefined) viewer.play();
+    else viewer.pause();
+  });
+  // Changing something needs the scene as it really is.
+  canvas.addEventListener('pointerdown', () => document.body.dataset.studio === undefined && viewer.pause(), true);
   const stop = (reason: string) => {
     viewer.stop();
     fail(reason);
@@ -74,8 +99,13 @@ async function start() {
     stop(`The graphics card stopped responding. Reload the page to try again. ${info.message}`);
   });
 
+  let quietTimer = 0;
   const say = (text: string) => {
     message.textContent = text;
+    // A small screen shows it only for a while.
+    delete document.body.dataset.quiet;
+    clearTimeout(quietTimer);
+    quietTimer = setTimeout(() => (document.body.dataset.quiet = ''), 6000);
   };
 
   const editor = createEditor({
@@ -90,7 +120,11 @@ async function start() {
     },
     sceneChanged: () => {
       viewer.sceneChanged();
+      markMotion();
       history.changed();
+    },
+    motionChanged: () => {
+      if (hasMotion(scene)) viewer.play(true);
     },
     startMoving: () => viewer.setMoving(true),
     endMoving: () => viewer.setMoving(false),
@@ -110,6 +144,9 @@ async function start() {
     viewer.setSky(next.sky, false);
     Object.assign(scene, copyScene(next));
     markSky();
+    viewer.pause();
+    viewer.lookChanged();
+    markMotion();
     editor.sceneReplaced();
     showHeights(heights);
   };
@@ -158,6 +195,12 @@ async function start() {
 
   // Ready scenes
 
+  element('#surprise').addEventListener('click', async () => {
+    await replaceScene(surprise());
+    window.history.replaceState(null, '', location.pathname + location.search);
+    say('A new scene. Click again for another one.');
+  });
+
   for (const { id, name, picture, scene: ready } of SCENES) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -172,6 +215,16 @@ async function start() {
     });
     element('#scenes').append(button);
   }
+
+  // On a small screen one tray shows at a time
+
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')];
+  const showTab = (name: string) => {
+    document.body.dataset.tab = name;
+    for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.for === name));
+  };
+  for (const tab of tabs) tab.addEventListener('click', () => showTab(tab.dataset.for!));
+  showTab('objects');
 
   // Mountains
 
@@ -210,11 +263,71 @@ async function start() {
     (file, error) => say(`Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}.`),
   );
 
+  // Scenes in links
+
+  const openLink = async () => {
+    if (!isSceneLink(location.hash)) return;
+    try {
+      await replaceScene(await sceneFromLink(location.hash));
+      say('This scene came with the link. Change anything you like.');
+    } catch (error) {
+      say(`Could not open the scene in the link: ${error instanceof Error ? error.message : String(error)}.`);
+    }
+  };
+  addEventListener('hashchange', () => void openLink());
+  element('#share').addEventListener('click', async () => {
+    try {
+      window.history.replaceState(null, '', await linkFrom(scene));
+    } catch (error) {
+      say(`${error instanceof Error ? error.message : String(error)}.`);
+      return;
+    }
+    try {
+      if (matchMedia('(pointer: coarse)').matches && 'share' in navigator) {
+        await navigator.share({ title: 'CYBRE3D', url: location.href });
+        say('The link holds the whole scene.');
+      } else {
+        await navigator.clipboard.writeText(location.href);
+        say('Link copied. It holds the whole scene.');
+      }
+    } catch {
+      // Not allowed, or the person changed their mind.
+      say('The link is in the address bar. It holds the whole scene.');
+    }
+  });
+
+  // Scenes from Claude
+
+  const claude = createClaude({
+    scene,
+    show: replaceScene,
+    takePicture: async () => {
+      let picture = '';
+      await viewer.export({
+        width: 800,
+        height: 450,
+        samples: 16,
+        frames: 1,
+        onProgress: () => {},
+        onFrame: (canvas) => {
+          picture = canvas.toDataURL('image/jpeg', 0.85);
+        },
+      });
+      return picture.slice(picture.indexOf(',') + 1);
+    },
+    say,
+  });
+
   // Pictures
 
-  const studio = createStudio(viewer, renderer);
+  const studio = createStudio(viewer, renderer, scene, () => {
+    viewer.lookChanged();
+    markMotion();
+    history.changed();
+  });
   element('#open-studio').addEventListener('click', () => {
     editor.deselect();
+    viewer.pause();
     studio.open();
   });
   const closeStudio = () => {
@@ -225,6 +338,12 @@ async function start() {
   addEventListener('keydown', (event) => {
     const inStudio = document.body.dataset.studio !== undefined;
     if (event.key === 'Escape' && inStudio) closeStudio();
+    // On a button the space bar presses that button.
+    if (document.querySelector('dialog[open]')) return;
+    if (event.key === ' ' && !inStudio && !playButton.hidden && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      playButton.click();
+    }
     if (event.key.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !inStudio) {
       event.preventDefault();
       history.undo();
@@ -234,11 +353,14 @@ async function start() {
   viewer.setSky(scene.sky, false);
   markSky();
   showHeights(heights);
+  viewer.lookChanged();
   say(
     matchMedia('(pointer: coarse)').matches
-      ? 'Drag an object to move it. Use two fingers to zoom and travel.'
-      : 'Drag an object to move it. Drag the sky to look around, press W A S D to fly.',
+      ? 'Tap an object to select it, then drag it. Use two fingers to zoom and travel.'
+      : 'Drag objects to move them. Hold the wheel to look around, add Shift to travel.',
   );
+  await openLink();
+  claude.connect();
   new ResizeObserver(editor.layout).observe(canvas);
 }
 

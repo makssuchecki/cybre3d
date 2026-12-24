@@ -1,7 +1,8 @@
 import { mixMoods, type Mood } from './moods';
+import { sceneAt } from './motion';
 import { createPace } from './pace';
 import type { Renderer } from './renderer';
-import { viewFrom, type Scene } from './scene';
+import { viewFrom, type Camera, type Scene } from './scene';
 
 /** Enough for clean edges on screen. Only an exported picture gets more, so editing leaves the graphics card alone. */
 const PREVIEW_SAMPLES = 16;
@@ -12,6 +13,7 @@ const FRAME_MS = 50;
 const PREVIEW_MS = 3000;
 const MOVING_MS = 24;
 const TRANSITION_FRAME_MS = 60;
+const PLAYING_MS = 40;
 const SCALES = [1, 3 / 4, 1 / 2, 1 / 3, 1 / 4, 1 / 6];
 /** Jobs the graphics card may have waiting. Two keep it busy, more would lag behind the hand. */
 const MAX_WAITING = 2;
@@ -21,15 +23,28 @@ export interface Size {
   height: number;
 }
 
-interface Job extends Size {
+export interface ExportOptions extends Size {
   samples: number;
+  /** 1 for a picture of the scene as it is, more for its whole loop. */
+  frames: number;
   onProgress(done: number): void;
-  resolve(picture: HTMLCanvasElement): void;
+  /** Gets every finished frame, on the same canvas each time. The next one waits for it. */
+  onFrame(picture: HTMLCanvasElement): Promise<void> | void;
+}
+
+interface Job extends ExportOptions {
+  picture: HTMLCanvasElement;
+  finished: number;
+  /** While onFrame works on the last frame. */
+  isWaiting: boolean;
+  resolve(): void;
   reject(reason: Error): void;
 }
 
 export interface Viewer {
   sceneChanged(): void;
+  /** Shows scene.look without rendering again. */
+  lookChanged(): void;
   terrainChanged(heights: Float32Array<ArrayBuffer>): void;
   /** Replaces scene.sky, blending from the sky that is visible now when animate is true. */
   setSky(sky: Mood, animate: boolean): void;
@@ -39,15 +54,23 @@ export interface Viewer {
   setMoving(moving: boolean): void;
   /** Shows the picture in these proportions instead of those of the window. */
   setProportions(proportions: Size | undefined): void;
-  /** Renders a picture in full quality. Rejects when it is cancelled. */
-  exportPicture(size: Size, samples: number, onProgress: (done: number) => void): Promise<HTMLCanvasElement>;
+  /** Plays the loop of the scene, over and over or once. */
+  play(once?: boolean): void;
+  pause(): void;
+  /** Renders pictures in full quality. Rejects when it is cancelled. */
+  export(options: ExportOptions): Promise<void>;
   cancelExport(): void;
   /** Seconds that an export will take, judged by the work so far. */
   estimate(size: Size, samples: number): number;
   stop(): void;
 }
 
-export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scene: Scene): Viewer {
+export function createViewer(
+  canvas: HTMLCanvasElement,
+  renderer: Renderer,
+  scene: Scene,
+  host: { onPlaying(isPlaying: boolean): void; /** Lifts the camera out of the ground. */ clearGround(camera: Camera): void },
+): Viewer {
   const pace = createPace(renderer.device);
   let stopped = false;
   let frameRequest = 0;
@@ -58,6 +81,7 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
   let proportions: Size | undefined;
   let transition: { from: Mood; startedAt: number } | undefined;
   let job: Job | undefined;
+  let playing: { startedAt: number; once: boolean } | undefined;
 
   const visibleSky = () => {
     if (!transition) return scene.sky;
@@ -77,6 +101,7 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
     const { width, height } = shownSize();
     let affordable = pace.pixelsIn(PREVIEW_MS) / PREVIEW_SAMPLES;
     if (transition) affordable = pace.pixelsIn(TRANSITION_FRAME_MS);
+    if (playing) affordable = pace.pixelsIn(PLAYING_MS);
     if (isMoving) affordable = Math.min(pace.pixelsIn(MOVING_MS), (width * height) / 4);
     return SCALES.find((scale) => width * height * scale * scale <= affordable) ?? SCALES.at(-1)!;
   };
@@ -92,11 +117,25 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
   };
 
   const sampleLimit = () => job?.samples ?? PREVIEW_SAMPLES;
-  const hasWork = () => !stopped && (transition !== undefined || renderer.samples < sampleLimit());
+  const hasWork = () => {
+    if (stopped) return false;
+    if (job) return !job.isWaiting;
+    return transition !== undefined || playing !== undefined || renderer.samples < sampleLimit();
+  };
+
+  /** Sends the scene to the graphics card the way it is at this moment of its loop. */
+  const showMoment = () => {
+    const { width, height } = job ?? shownSize();
+    let now = scene;
+    if (job && job.frames > 1) now = sceneAt(scene, job.finished / job.frames);
+    else if (!job && playing) now = sceneAt(scene, ((performance.now() - playing.startedAt) / 1000 / scene.motion.seconds) % 1);
+    if (now !== scene) host.clearGround(now.camera);
+    renderer.setScene(viewFrom(now.camera, width / height), now);
+  };
 
   const frame = () => {
     frameRequest = 0;
-    if (stopped || waiting >= MAX_WAITING) return; // continues when the graphics card has caught up
+    if (stopped || job?.isWaiting || waiting >= MAX_WAITING) return; // continues when the others have caught up
     // Resizing clears the canvas, so it happens right before drawing.
     if (needsResize) resize();
     if (transition) {
@@ -107,18 +146,23 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
       }
     }
 
+    if (playing && !job) {
+      if (playing.once && performance.now() - playing.startedAt > scene.motion.seconds * 1000) setPlaying(undefined);
+      else showMoment();
+    }
+
     const rows = Math.min(4 * canvas.height, pace.pixelsIn(FRAME_MS) / canvas.width);
     const traced = renderer.render(rows, sampleLimit());
     if (job) {
-      job.onProgress(renderer.samples / job.samples);
-      if (renderer.samples >= job.samples) finishJob(job);
+      job.onProgress((job.finished + renderer.samples / job.samples) / job.frames);
+      if (renderer.samples >= job.samples) void finishFrame(job);
     }
 
     waiting++;
     void pace.measure(traced).then(() => {
       waiting--;
       // The first pictures are small, until it is clear what the graphics card can do.
-      if (!job && !isMoving && !transition && bestScale() > scaleInUse) needsResize = true;
+      if (!job && !isMoving && !transition && !playing && bestScale() > scaleInUse) needsResize = true;
       if (!hasWork() && !needsResize) return;
       if (job && document.hidden) {
         cancelAnimationFrame(frameRequest);
@@ -136,25 +180,51 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
     if (job && document.hidden && waiting === 0) frame();
   });
 
-  const updateView = () => {
-    const { width, height } = job ?? shownSize();
-    renderer.setScene(viewFrom(scene.camera, width / height), scene);
+  const updateLook = () => {
+    renderer.setLook(scene.look);
     requestFrame();
+  };
+  const updateView = () => {
+    showMoment();
+    requestFrame();
+  };
+  const setPlaying = (next: typeof playing) => {
+    if (!playing && !next) return;
+    playing = next;
+    needsResize = true;
+    canvas.classList.toggle('moving', isMoving || next !== undefined);
+    host.onPlaying(next !== undefined);
+    updateView();
   };
   const endJob = () => {
     job = undefined;
     needsResize = true;
+    renderer.setLook(scene.look);
     updateView();
   };
-  const finishJob = (finished: Job) => {
-    const picture = document.createElement('canvas');
-    picture.width = canvas.width;
-    picture.height = canvas.height;
-    const context = picture.getContext('2d');
-    context?.drawImage(canvas, 0, 0); // right after drawing, before the browser clears it
-    endJob();
-    if (context) finished.resolve(picture);
-    else finished.reject(new Error('There is not enough memory for a picture of this size.'));
+  const finishFrame = async (current: Job) => {
+    current.isWaiting = true;
+    try {
+      const context = current.picture.getContext('2d');
+      if (!context) throw new Error('There is not enough memory for a picture of this size.');
+      context.drawImage(canvas, 0, 0); // right after drawing, before the browser clears it
+      await current.onFrame(current.picture);
+      if (job !== current) return; // cancelled meanwhile
+      current.finished++;
+      if (current.finished === current.frames) {
+        endJob();
+        current.resolve();
+        return;
+      }
+      current.isWaiting = false;
+      renderer.setLook(scene.look, current.finished);
+      updateView();
+      if (document.hidden && waiting === 0) frame();
+    } catch (error) {
+      if (job !== current) return;
+      endJob();
+      current.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   };
 
   new ResizeObserver(() => {
@@ -165,6 +235,7 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
 
   return {
     sceneChanged: updateView,
+    lookChanged: updateLook,
     terrainChanged(heights) {
       renderer.setTerrain(heights);
       requestFrame();
@@ -181,7 +252,7 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
     setMoving(moving) {
       isMoving = moving;
       needsResize = true;
-      canvas.classList.toggle('moving', moving);
+      canvas.classList.toggle('moving', moving || playing !== undefined);
       requestFrame();
     },
     setProportions(next) {
@@ -189,13 +260,21 @@ export function createViewer(canvas: HTMLCanvasElement, renderer: Renderer, scen
       needsResize = true;
       updateView();
     },
-    exportPicture: ({ width, height }, samples, onProgress) =>
+    play(once = false) {
+      setPlaying({ startedAt: performance.now(), once });
+    },
+    pause: () => setPlaying(undefined),
+    export: (options) =>
       new Promise((resolve, reject) => {
         transition = undefined;
         renderer.setMood(scene.sky);
-        job = { width, height, samples, onProgress, resolve, reject };
+        const picture = document.createElement('canvas');
+        picture.width = options.width;
+        picture.height = options.height;
+        job = { ...options, picture, finished: 0, isWaiting: false, resolve, reject };
         needsResize = true;
         updateView();
+        if (document.hidden && waiting === 0) frame();
       }),
     cancelExport() {
       const cancelled = job;

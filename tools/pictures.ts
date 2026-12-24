@@ -45,13 +45,16 @@ function show(picture: HTMLCanvasElement, path: string, type: string) {
 
 for (const shape of SHAPES) {
   for (const material of MATERIALS) {
-    const isCube = shape === 'cube';
+    const isRound = shape === 'sphere' || shape === 'ring';
+    const isBar = shape === 'bar';
     const scene: Scene = {
-      camera: { target: [0, 0.5, 0], yaw: 0, pitch: isCube ? 0.42 : 0.2, distance: isCube ? 2.35 : 1.62 },
+      camera: { target: [0, 0.5, 0], yaw: 0, pitch: isRound || isBar ? 0.2 : 0.42, distance: isRound ? 1.62 : isBar ? 1.9 : shape === 'cube' ? 2.35 : 2 },
       floor: 'checker',
-      objects: [{ shape, material, center: [0, 0.51, 0], size: 0.5, angle: isCube ? 0.6 : 0 }],
+      objects: [{ shape, material, center: [0, 0.51, 0], size: isBar ? 0.15 : 0.5, angle: isRound || isBar ? 0 : 0.6, tilt: isBar ? 0.8 : 0, halfLength: 0.62, color: null, motion: 'still' }],
       sky: SKIES.day.sky,
       mountains: { seed: 6 },
+      look: 'clean',
+      motion: { camera: 'still', seconds: 6 },
     };
     const view = viewFrom(scene.camera, 1.3); // closer than a square window would be
     const { copy, context } = await render(scene, view, OBJECT_SIDE, OBJECT_SIDE);
@@ -69,7 +72,7 @@ for (const shape of SHAPES) {
       image.data[i * 4 + 3] = (inside / 16) * 255;
     }
     context.putImageData(image, 0, 0);
-    show(copy, `src/thumbnails/${shape}-${material}.png`, 'image/png');
+    show(copy, `src/thumbnails/${shape}-${material}.webp`, 'image/webp');
   }
 }
 

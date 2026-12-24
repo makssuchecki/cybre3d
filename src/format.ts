@@ -1,10 +1,14 @@
 import { isSkyId, SKIES } from './skies';
 import { MOOD_SCALARS, MOOD_VECTORS, type Mood } from './moods';
 import {
+  BAR_POINT,
+  CAMERA_MOTIONS,
   copyScene,
+  LOOKS,
   lowestHeight,
   MATERIALS,
   MAX_OBJECTS,
+  MOTIONS,
   SHAPES,
   type Mountains,
   type Scene,
@@ -44,6 +48,12 @@ function choiceOf<T extends string>(value: unknown, choices: readonly T[], where
   return choice;
 }
 
+function colorOf(value: unknown, where: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`${where} is not like #c0ffee`);
+  return value;
+}
+
 function skyOf(value: unknown): Mood {
   if (typeof value === 'string') {
     if (!isSkyId(value)) throw new Error(`the sky is "${value.slice(0, 40)}", which this version does not know`);
@@ -76,9 +86,14 @@ function objectOf(value: unknown, floor: Scene['floor'], index: number): SceneOb
     shape: choiceOf(fields.shape, SHAPES, `the shape of ${where}`),
     material: choiceOf(fields.material, MATERIALS, `the material of ${where}`),
     center: vectorOf(fields.center, `the place of ${where}`, -200, 200),
-    size: numberOf(fields.size, `the size of ${where}`, 0.05, 10),
+    size: numberOf(fields.size, `the size of ${where}`, 0.02, 10),
     angle: numberOf(fields.angle ?? 0, `the angle of ${where}`),
+    tilt: numberOf(fields.tilt ?? 0, `the tilt of ${where}`),
+    halfLength: numberOf(fields.halfLength ?? 1, `the length of ${where}`, 0.05, 50),
+    color: colorOf(fields.color ?? null, `the colour of ${where}`),
+    motion: choiceOf(fields.motion ?? 'still', MOTIONS, `the motion of ${where}`),
   };
+  object.halfLength = Math.max(object.halfLength, object.size * BAR_POINT);
   const [x, y, z] = object.center;
   object.center = [x, Math.max(lowestHeight(object, floor), y), z];
   return object;
@@ -91,6 +106,7 @@ export function readScene(file: unknown): Scene {
   if (numberOf(fields.version, 'the version') > VERSION) throw new Error('it was made with a newer CYBRE3D');
 
   const camera = fieldsOf(fields.camera, 'the camera');
+  const motion = fieldsOf(fields.motion ?? {}, 'the motion');
   const floor = fields.floor === null ? null : choiceOf(fields.floor, MATERIALS, 'the floor');
   if (!Array.isArray(fields.objects)) throw new Error('the list of objects is missing');
   if (fields.objects.length > MAX_OBJECTS) throw new Error(`it has more than ${MAX_OBJECTS} objects`);
@@ -105,6 +121,11 @@ export function readScene(file: unknown): Scene {
     objects: fields.objects.map((object, i) => objectOf(object, floor, i)),
     sky: skyOf(fields.sky),
     mountains: mountainsOf(fields.mountains),
+    look: choiceOf(fields.look ?? 'clean', LOOKS, 'the look'),
+    motion: {
+      camera: choiceOf(motion.camera ?? 'still', CAMERA_MOTIONS, 'the motion of the camera'),
+      seconds: numberOf(motion.seconds ?? 6, 'the length of the loop', 2, 12),
+    },
   };
 }
 

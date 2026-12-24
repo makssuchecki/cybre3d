@@ -1,5 +1,7 @@
 node_modules/
 dist/
+bundle/
+*.mcpb
 *.local
 .DS_Store
 CLAUDE.md

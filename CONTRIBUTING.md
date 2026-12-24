@@ -31,7 +31,7 @@ Copy a file in `src/presets/skies/`, change the values and list it in `src/skies
 1. Add its name to `MATERIALS` and its number to `MATERIAL_INDEX` in `src/scene.ts`.
 2. Describe it under the same number in `materialOf` in `src/shaders/trace.wgsl`. A pattern gets its own function next to `marble` and `wood`.
 3. Give it a name for people in `src/editor.ts`.
-4. Save its two small pictures from http://localhost:5173/tools/pictures.html to `src/thumbnails/`.
+4. Save its small pictures, one for every shape, from http://localhost:5173/tools/pictures.html to `src/thumbnails/`.
 
 ## Keep the look
 

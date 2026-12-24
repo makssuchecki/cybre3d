@@ -22,20 +22,33 @@ The look came from technical limits, so CYBRE3D rebuilds the limits instead of p
 
 ## What you can do
 
-1. Start from one of five ready scenes, or from your own
-2. Drag in spheres and cubes made of chrome, gold, glass, marble, wood, lava and more
+1. Start from a ready scene, a random one, or your own
+2. Drag in spheres, cubes, cones, rings and other shapes made of chrome, gold, glass, marble, lava and more
 3. Pick a sky, then grab the sun and move it
 4. Grow new fractal mountains, or make them from any picture
 5. Render an album cover, a wallpaper or a story, and save it as a PNG
-6. Save the scene to a file and go on later
+6. Let objects spin, float or circle, and save a looping video
+7. Show it all in 256 colours, on film or on an old tube screen
+8. Share the scene as a link, or save it to a file and go on later
 
 Everything happens on your own device. Nothing is uploaded, and there is no account and no tracking.
+
+### Getting around
+
+| | Mouse | Touch |
+|---|---|---|
+| Look around | Hold the wheel, or drag the sky | One finger |
+| Travel | Shift and the wheel button, or the right button | Two fingers |
+| Zoom | Turn the wheel | Pinch |
+| Move an object | Drag it | Tap it, then drag |
+
+`F` looks at the selected object, `R` turns it, `Shift+D` copies it, `X` removes it. `W A S D` flies, and 1, 3 and 7 on the number pad show the front, the side and the top.
 
 ## What it will not do
 
 - **Mesh modelling.** No polygons, no NURBS. Blender already exists.
 - **Realism.** No PBR, no global illumination.
-- **Animation**, at least not in the first version.
+- **A timeline.** Animations are simple loops, without keyframes.
 
 Good ideas that don't fit go to [LATER.md](LATER.md).
 

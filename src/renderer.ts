@@ -1,5 +1,5 @@
 import { MOOD_BYTES, packMood, type Mood } from './moods';
-import { packScene, SCENE_BYTES, type CameraView, type Scene } from './scene';
+import { LOOKS, packScene, SCENE_BYTES, type CameraView, type Look, type Scene } from './scene';
 import presentCode from './shaders/present.wgsl?raw';
 import traceCode from './shaders/trace.wgsl?raw';
 import { buildMaxPyramid, TERRAIN_CELLS, TERRAIN_POINTS } from './terrain';
@@ -23,6 +23,8 @@ export interface Renderer {
   setScene(view: CameraView, scene: Pick<Scene, 'objects' | 'floor'>): void;
   /** Changes the light, sky and fog, and starts again from the first sample. */
   setMood(mood: Mood): void;
+  /** Changes how the result is shown, from the next render() on. Another seed gives other film grain. */
+  setLook(look: Look, seed?: number): void;
   /** Replaces the terrain with TERRAIN_POINTS x TERRAIN_POINTS heights, and starts again from the first sample. */
   setTerrain(heights: Float32Array<ArrayBuffer>): void;
   /**
@@ -73,7 +75,7 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
 
   const frameBuffer = device.createBuffer({
     label: 'frame',
-    size: 16,
+    size: 32,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
@@ -170,6 +172,10 @@ export async function createRenderer(canvas: HTMLCanvasElement): Promise<Rendere
     setMood(mood) {
       device.queue.writeBuffer(moodBuffer, 0, packMood(mood));
       startAgain();
+    },
+
+    setLook(look, seed = 0) {
+      device.queue.writeBuffer(frameBuffer, 16, new Uint32Array([LOOKS.indexOf(look), seed]));
     },
 
     setTerrain(heights) {

@@ -15,7 +15,8 @@ const isSame = (a: Scene, b: Scene) =>
   a.mountains === b.mountains &&
   a.sky === b.sky &&
   a.floor === b.floor &&
-  JSON.stringify(a.objects) === JSON.stringify(b.objects);
+  a.look === b.look &&
+  JSON.stringify([a.objects, a.motion]) === JSON.stringify([b.objects, b.motion]);
 
 export interface History {
   /** Call after every change. */

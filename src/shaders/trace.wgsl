@@ -39,10 +39,13 @@ struct Material {
 // Packed by scene.ts.
 struct SceneObject {
   center: vec3f,
-  size: f32, // radius of a sphere, half the edge of a cube
+  size: f32, // radius of a sphere, half the edge of a cube, half the thickness of a bar
   turn: vec2f, // cosine and sine of the angle around the vertical axis
+  tilt: vec2f, // the same for leaning to the side, which comes first
+  halfLength: f32, // of a bar, from tip to tip
   shape: u32,
   material: u32,
+  color: u32, // four bytes, or 0 for the colour of the material itself
 }
 
 struct Scene {
@@ -52,15 +55,9 @@ struct Scene {
   floorMaterial: u32, // NO_FLOOR when the objects stand in open water
   up: vec3f,
   forward: vec3f,
-  objects: array<SceneObject, 16>,
+  objects: array<SceneObject, 32>,
 }
 
-// Stands upright, turned around the vertical axis.
-struct Box {
-  center: vec3f,
-  halfSize: vec3f,
-  turn: vec2f, // cosine and sine of the angle
-}
 
 struct Hit {
   distance: f32, // NO_HIT when the ray meets nothing
@@ -119,10 +116,20 @@ const GLASS_MATERIAL = 4u;
 const CHECKER_LIGHT = vec3f(1.0, 1.0, 1.0);
 const CHECKER_DARK = vec3f(0.05, 0.03, 0.10);
 
-const SPHERE = 0u; // the other shape is a cube
+const SPHERE = 0u;
+const CUBE = 1u;
+const BAR = 2u;
+const CYLINDER = 3u;
+const CONE = 4u;
+const PYRAMID = 5u;
+const GEM = 6u;
+const RING = 7u;
+const RING_RADIUS = 0.72; // of the middle of the tube, compared to the whole. The same as in scene.ts.
+const BAR_POINT = 1.3; // length of the points of a bar, compared to its thickness. The same as in scene.ts.
 
 // The floor: a slab that stands in the water, with its top at y = 0.
-const FLOOR = Box(vec3f(0.0, -0.5, 0.0), vec3f(3.0, 0.5, 3.0), vec2f(1.0, 0.0));
+const FLOOR_CENTER = vec3f(0.0, -0.5, 0.0);
+const FLOOR_HALF_SIZE = vec3f(3.0, 0.5, 3.0);
 
 const TERRAIN_CORNER = vec2f(-40.0, -92.0); // x and z of the first corner, the same as in terrain.ts
 const TERRAIN_SIZE = 80.0;
@@ -150,14 +157,26 @@ fn turnY(v: vec3f, turn: vec2f) -> vec3f {
   return vec3f(turn.x * v.x + turn.y * v.z, v.y, turn.x * v.z - turn.y * v.x);
 }
 
+fn turnZ(v: vec3f, turn: vec2f) -> vec3f {
+  return vec3f(turn.x * v.x - turn.y * v.y, turn.y * v.x + turn.x * v.y, v.z);
+}
+
+// Directions between the world and the object's own space.
+fn toObject(v: vec3f, index: u32) -> vec3f {
+  let turn = scene.objects[index].turn;
+  let tilt = scene.objects[index].tilt;
+  return turnZ(turnY(v, vec2f(turn.x, -turn.y)), vec2f(tilt.x, -tilt.y));
+}
+
+fn toWorld(v: vec3f, index: u32) -> vec3f {
+  return turnY(turnZ(v, scene.objects[index].tilt), scene.objects[index].turn);
+}
+
 // Distance in w, outward normal in xyz.
-fn hitBox(origin: vec3f, dir: vec3f, box: Box) -> vec4f {
-  let back = vec2f(box.turn.x, -box.turn.y);
-  let o = turnY(origin - box.center, back);
-  var d = turnY(dir, back);
-  d = select(d, vec3f(1e-9), abs(d) < vec3f(1e-9)); // no division by zero
-  let t1 = (-box.halfSize - o) / d;
-  let t2 = (box.halfSize - o) / d;
+fn hitBox(o: vec3f, dir: vec3f, halfSize: vec3f) -> vec4f {
+  let d = select(dir, vec3f(1e-9), abs(dir) < vec3f(1e-9)); // no division by zero
+  let t1 = (-halfSize - o) / d;
+  let t2 = (halfSize - o) / d;
   let near = min(t1, t2);
   let far = max(t1, t2);
   let enter = max(near.x, max(near.y, near.z));
@@ -165,10 +184,156 @@ fn hitBox(origin: vec3f, dir: vec3f, box: Box) -> vec4f {
   if (enter > leave || leave <= EPSILON) { return vec4f(0.0, 0.0, 0.0, NO_HIT); }
   if (enter > EPSILON) {
     let face = select(vec3f(0.0), -sign(d), near == vec3f(enter));
-    return vec4f(turnY(normalize(face), box.turn), enter);
+    return vec4f(normalize(face), enter);
   }
   let face = select(vec3f(0.0), sign(d), far == vec3f(leave));
-  return vec4f(turnY(normalize(face), box.turn), leave);
+  return vec4f(normalize(face), leave);
+}
+
+// The part of the ray inside a solid: where it goes in and out, with the
+// outward normals there. Shapes cut it shorter and shorter.
+struct Span {
+  enter: f32,
+  leave: f32,
+  enterNormal: vec3f,
+  leaveNormal: vec3f,
+}
+
+const WHOLE_RAY = Span(-1e9, 1e9, vec3f(0.0), vec3f(0.0));
+const MISSED = vec4f(0.0, 0.0, 0.0, NO_HIT);
+
+fn firstHit(span: Span) -> vec4f {
+  if (span.enter > span.leave || span.leave <= EPSILON) { return MISSED; }
+  if (span.enter > EPSILON) { return vec4f(normalize(span.enterNormal), span.enter); }
+  return vec4f(normalize(span.leaveNormal), span.leave);
+}
+
+// Keeps what is on the inner side of a plane.
+fn cutPlane(span: ptr<function, Span>, o: vec3f, d: vec3f, normal: vec3f, reach: f32) {
+  var along = dot(d, normal);
+  if (abs(along) < 1e-9) { along = 1e-9; }
+  let t = (reach - dot(o, normal)) / along;
+  if (along < 0.0) {
+    if (t > (*span).enter) { (*span).enter = t; (*span).enterNormal = normal; }
+  } else if (t < (*span).leave) {
+    (*span).leave = t;
+    (*span).leaveNormal = normal;
+  }
+}
+
+fn sidesOf(i: u32) -> vec2f {
+  return vec2f(select(1.0, -1.0, (i & 1u) == 1u), select(1.0, -1.0, (i & 2u) == 2u));
+}
+
+// A long bar along x with a ridge on every side and a point at both ends.
+fn hitBar(o: vec3f, d: vec3f, halfThickness: f32, halfLength: f32) -> vec4f {
+  var span = WHOLE_RAY;
+  for (var i = 0u; i < 4u; i++) {
+    let side = sidesOf(i);
+    let normal = vec3f(1.0, side * BAR_POINT);
+    cutPlane(&span, o, d, normal, halfLength);
+    cutPlane(&span, o, d, -normal, halfLength);
+    cutPlane(&span, o, d, vec3f(0.0, side), halfThickness);
+  }
+  return firstHit(span);
+}
+
+// Two pyramids, one upside down below the other.
+fn hitGem(o: vec3f, d: vec3f, size: f32) -> vec4f {
+  var span = WHOLE_RAY;
+  for (var i = 0u; i < 4u; i++) {
+    let side = sidesOf(i);
+    let normal = vec3f(side.x, 0.75, side.y);
+    cutPlane(&span, o, d, normal, 0.75 * size);
+    cutPlane(&span, o, d, -normal, 0.75 * size);
+  }
+  return firstHit(span);
+}
+
+fn hitPyramid(o: vec3f, d: vec3f, size: f32) -> vec4f {
+  var span = WHOLE_RAY;
+  cutPlane(&span, o, d, vec3f(0.0, -1.0, 0.0), size);
+  cutPlane(&span, o, d, vec3f(2.0, 1.0, 0.0), size);
+  cutPlane(&span, o, d, vec3f(-2.0, 1.0, 0.0), size);
+  cutPlane(&span, o, d, vec3f(0.0, 1.0, 2.0), size);
+  cutPlane(&span, o, d, vec3f(0.0, 1.0, -2.0), size);
+  return firstHit(span);
+}
+
+// The radius is size at the bottom. It shrinks to nothing at the top of a cone.
+fn hitRound(o: vec3f, d: vec3f, size: f32, isCone: bool) -> vec4f {
+  let shrink = select(0.0, 0.5, isCone);
+  // At height y the radius is base - shrink * y.
+  let base = select(size, 0.5 * size, isCone);
+  let r = base - shrink * o.y;
+  let a = d.x * d.x + d.z * d.z - shrink * shrink * d.y * d.y;
+  let b = o.x * d.x + o.z * d.z + shrink * d.y * r;
+  let c = o.x * o.x + o.z * o.z - r * r;
+
+  var span = WHOLE_RAY;
+  cutPlane(&span, o, d, vec3f(0.0, -1.0, 0.0), size);
+  cutPlane(&span, o, d, vec3f(0.0, 1.0, 0.0), size);
+  let discriminant = b * b - a * c;
+  if (discriminant < 0.0) {
+    return MISSED;
+  }
+  let root = sqrt(discriminant);
+  let q = -(b + select(-1.0, 1.0, b >= 0.0) * root);
+  var t1 = q / select(a, 1e-9, abs(a) < 1e-9);
+  var t2 = c / select(q, 1e-9, abs(q) < 1e-9);
+  if (t1 > t2) { let swap = t1; t1 = t2; t2 = swap; }
+  if (a >= 0.0) {
+    if (t1 > span.enter) { span.enter = t1; span.enterNormal = roundNormal(o + d * t1, shrink); }
+    if (t2 < span.leave) { span.leave = t2; span.leaveNormal = roundNormal(o + d * t2, shrink); }
+  } else if (d.y > 0.0) {
+    // A steep ray up a cone is inside from below until it meets the side.
+    if (t1 < span.leave) { span.leave = t1; span.leaveNormal = roundNormal(o + d * t1, shrink); }
+  } else {
+    if (t2 > span.enter) { span.enter = t2; span.enterNormal = roundNormal(o + d * t2, shrink); }
+  }
+  return firstHit(span);
+}
+
+fn roundNormal(p: vec3f, shrink: f32) -> vec3f {
+  return vec3f(p.x, shrink * length(p.xz), p.z);
+}
+
+fn ringDistance(p: vec3f, size: f32) -> f32 {
+  return length(vec2f(length(p.xy) - RING_RADIUS * size, p.z)) - (1.0 - RING_RADIUS) * size;
+}
+
+fn ringNormal(p: vec3f, size: f32) -> vec3f {
+  let middle = normalize(p.xy + vec2f(1e-9, 0.0)) * RING_RADIUS * size;
+  return normalize(p - vec3f(middle, 0.0));
+}
+
+// Stands upright. The exact solution is not precise enough in 32 bits, so
+// the ray walks as far as the surface is away until it arrives.
+fn hitRing(o: vec3f, d: vec3f, size: f32) -> vec4f {
+  let along = -dot(o, d);
+  let offset = o + d * along;
+  let h2 = size * size - dot(offset, offset);
+  if (h2 < 0.0) { return MISSED; }
+  let end = along + sqrt(h2);
+  var t = max(EPSILON, along - sqrt(h2));
+  if (end <= EPSILON) { return MISSED; }
+
+  // Rays that start on the surface go to the side they point to.
+  let first = ringDistance(o + d * t, size);
+  var side = sign(first);
+  if (abs(first) < 3.0 * EPSILON && t < 2.0 * EPSILON) {
+    side = select(-1.0, 1.0, dot(ringNormal(o, size), d) > 0.0);
+    t += 2.0 * EPSILON;
+  }
+  let clear = t + 4.0 * EPSILON;
+  for (var i = 0u; i < 96u && t < end; i++) {
+    let gap = side * ringDistance(o + d * t, size);
+    if (gap < 2e-4 && (t > clear || along - sqrt(h2) > EPSILON)) {
+      return vec4f(ringNormal(o + d * t, size), t);
+    }
+    t += max(gap, 2e-4);
+  }
+  return MISSED;
 }
 
 // Distance in w, outward normal in xyz.
@@ -178,7 +343,27 @@ fn hitObject(origin: vec3f, dir: vec3f, index: u32) -> vec4f {
     let t = hitSphere(origin, dir, object.center, object.size);
     return vec4f((origin + dir * t - object.center) / object.size, t);
   }
-  return hitBox(origin, dir, Box(object.center, vec3f(object.size), object.turn));
+  // Most rays miss the sphere around the object.
+  let offset = origin - object.center;
+  let nearest = offset - dir * dot(offset, dir);
+  var around = object.size * 1.7321;
+  if (object.shape == BAR) { around = object.halfLength; }
+  if (dot(nearest, nearest) > around * around) { return MISSED; }
+
+  let o = toObject(offset, index);
+  let d = toObject(dir, index);
+  var found: vec4f;
+  switch (object.shape) {
+    case CUBE: { found = hitBox(o, d, vec3f(object.size)); }
+    case CYLINDER: { found = hitRound(o, d, object.size, false); }
+    case CONE: { found = hitRound(o, d, object.size, true); }
+    case PYRAMID: { found = hitPyramid(o, d, object.size); }
+    case GEM: { found = hitGem(o, d, object.size); }
+    case RING: { found = hitRing(o, d, object.size); }
+    default: { found = hitBar(o, d, object.size, object.halfLength); }
+  }
+  if (found.w < 0.0) { return found; }
+  return vec4f(toWorld(found.xyz, index), found.w);
 }
 
 // Infinite plane.
@@ -298,7 +483,7 @@ fn findHit(origin: vec3f, dir: vec3f) -> Hit {
     if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material, i32(i)); }
   }
   if (scene.floorMaterial != NO_FLOOR) {
-    let board = hitBox(origin, dir, FLOOR);
+    let board = hitBox(origin - FLOOR_CENTER, dir, FLOOR_HALF_SIZE);
     if (isCloser(board.w, hit)) { hit = Hit(board.w, board.xyz, scene.floorMaterial, NO_OBJECT); }
   }
   let terrain = hitTerrain(origin, dir, select(1e9, hit.distance, hit.distance > 0.0));
@@ -320,7 +505,7 @@ fn directLight(origin: vec3f, sun: vec3f) -> f32 {
   for (var i = 0u; i < scene.objectCount; i++) {
     if (hitObject(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
   }
-  if (scene.floorMaterial != NO_FLOOR && hitBox(origin, sun, FLOOR).w > 0.0) {
+  if (scene.floorMaterial != NO_FLOOR && hitBox(origin - FLOOR_CENTER, sun, FLOOR_HALF_SIZE).w > 0.0) {
     light *= shadowOf(scene.floorMaterial);
   }
   if (light > 0.0 && hitTerrain(origin, sun, 1e9) >= 0.0) { light = 0.0; }
@@ -502,16 +687,15 @@ fn bumped(kind: u32, p: vec3f, normal: vec3f) -> vec3f {
   return normalize(normal - 0.5 * (slope - normal * dot(slope, normal)));
 }
 
-// Directions in the world and in the object's own space.
+// The same for whatever was hit. The floor lies straight in the world.
 fn turnedBack(hit: Hit, v: vec3f) -> vec3f {
   if (hit.object == NO_OBJECT) { return v; }
-  let turn = scene.objects[hit.object].turn;
-  return turnY(v, vec2f(turn.x, -turn.y));
+  return toObject(v, u32(hit.object));
 }
 
 fn turned(hit: Hit, v: vec3f) -> vec3f {
   if (hit.object == NO_OBJECT) { return v; }
-  return turnY(v, scene.objects[hit.object].turn);
+  return toWorld(v, u32(hit.object));
 }
 
 // Position in the pattern of a material. One unit is half the size of an
@@ -577,7 +761,10 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
       continue;
     }
 
-    let material = materialOf(hit.material);
+    var material = materialOf(hit.material);
+    if (hit.object != NO_OBJECT && scene.objects[hit.object].color != 0u) {
+      material.color = unpack4x8unorm(scene.objects[hit.object].color).rgb;
+    }
     let isWater = material.kind == WATER;
     var point = ray.origin + ray.dir * hit.distance;
     if (isWater) { point.y = WATER_LEVEL; } // exact, even far away

@@ -1,20 +1,27 @@
 import type { Mood } from './moods';
 import {
   add,
+  BAR_POINT,
+  canBeColored,
   dot,
   isOnFloor,
   lowestHeight,
   MATERIALS,
   MAX_OBJECTS,
+  MOTIONS,
   normalize,
   pickObject,
   project,
   rayThrough,
+  reachDown,
   scale,
+  SHAPES,
+  tipsOf,
   viewFrom,
   WATER_LEVEL,
   type Camera,
   type CameraView,
+  type Motion,
   type ObjectMaterial,
   type Ray,
   type Scene,
@@ -28,7 +35,7 @@ const MATERIAL_NAMES: Record<ObjectMaterial, string> = {
   chrome: 'Chrome',
   gold: 'Gold',
   glass: 'Glass',
-  red: 'Red',
+  red: 'Plastic',
   checker: 'Checkerboard',
   marble: 'Marble',
   wood: 'Wood',
@@ -36,15 +43,57 @@ const MATERIAL_NAMES: Record<ObjectMaterial, string> = {
   lava: 'Lava',
 };
 
+const SHAPE_NAMES: Record<Shape, string> = {
+  sphere: 'sphere',
+  cube: 'cube',
+  bar: 'bar',
+  cylinder: 'cylinder',
+  cone: 'cone',
+  pyramid: 'pyramid',
+  gem: 'gem',
+  ring: 'ring',
+};
+/** What the buttons show, drawn on 24 by 24. */
+const SHAPE_ICONS: Record<Shape, string> = {
+  sphere: 'M12 3a9 9 0 1 0 .01 0z',
+  cube: 'M12 2 21 7v10l-9 5-9-5V7zM5.2 8.2 12 12l6.8-3.8M12 12v8',
+  bar: 'M3 21l1.5-6L15 4.500 21 3l-1.500 6L9 19.500z',
+  cylinder: 'M4 6.500a8 3.500 0 0 1 16 0v11a8 3.500 0 0 1-16 0zM4 6.500a8 3.500 0 0 0 16 0',
+  cone: 'M12 2 20 18.500a8 3.500 0 0 1-16 0z',
+  pyramid: 'M12 3 22 17l-8 5L2 17zM12 3l2 19',
+  gem: 'M12 2 21 12 12 22 3 12zM3 12l7 2.500L21 12M12 2l-2 12.500L12 22',
+  ring: 'M12 2a10 10 0 1 0 .01 0zM12 8a4 4 0 1 1-.01 0z',
+};
+/** The colour that the picker starts with for a material that still has its own. */
+const OWN_COLORS: Partial<Record<ObjectMaterial, string>> = {
+  chrome: '#f0f2fa',
+  gold: '#ffbd47',
+  glass: '#e6fcf7',
+  red: '#ff291a',
+};
+
+const MOTION_NAMES: Record<Motion, string> = {
+  still: 'It stands still.',
+  spin: 'It spins.',
+  float: 'It floats up and down.',
+  circle: 'It circles around the middle.',
+};
+
 const CLICK_DISTANCE = 5; // pixels a pointer may move and still count as a click
+const TAP_DISTANCE = 12; // the same for a finger
+const FINGER_REACH = 16; // pixels a finger may miss an object by
+const SNAP_DISTANCE = 14; // pixels from which the tip of a bar jumps to another tip
+const QUARTER = Math.PI / 2;
+const TURN_STEP = Math.PI / 12;
 const NEAREST_DRAG = 2;
-const FARTHEST_DRAG = 25;
+const FARTHEST_DRAG = 60;
 const MIN_SIZE = 0.15;
 const MAX_SIZE = 2.5;
+const MIN_THICKNESS = 0.05; // of a bar
 const SIZE_STEP = 1.15;
 const KEY_STEP = 0.25;
-const NEAREST_CAMERA = 2.5;
-const FARTHEST_CAMERA = 14;
+const NEAREST_CAMERA = 1.5;
+const FARTHEST_CAMERA = 40;
 const FLY_SPEED = 6; // world units per second
 /** The camera stays this far above the water and the mountains. */
 const WATER_CLEARANCE = 0.4;
@@ -67,6 +116,8 @@ export interface EditorHost {
   startMoving(): void;
   endMoving(): void;
   groundHeight(x: number, z: number): number;
+  /** Call when an object got another motion, to show it. */
+  motionChanged(): void;
   say(message: string): void;
 }
 
@@ -84,7 +135,8 @@ export interface Editor {
 export function createEditor(host: EditorHost): Editor {
   const { canvas, scene } = host;
   /** While a picture is being made, the scene waits. */
-  const isLocked = () => document.body.dataset.studio !== undefined;
+  const isLocked = () =>
+    document.body.dataset.studio !== undefined || document.querySelector('dialog[open]') !== null;
   const tray = element<HTMLElement>('#objects');
   const overlay = element<SVGSVGElement>('#selection');
   const outlines = document.querySelectorAll<SVGCircleElement>('#selection .outline');
@@ -94,7 +146,10 @@ export function createEditor(host: EditorHost): Editor {
   const menu = element<HTMLElement>('#object-menu');
   const materialButtons = new Map<ObjectMaterial, HTMLButtonElement>();
 
-  const shapeButtons = document.querySelectorAll<HTMLButtonElement>('#shapes button');
+  const tips = [...document.querySelectorAll<SVGGElement>('#selection .tip')];
+  const axis = element<SVGLineElement>('#selection .axis');
+  const colorInput = element<HTMLInputElement>('#color');
+  const shapeButtons = new Map<Shape, HTMLButtonElement>();
   const floorButton = element<HTMLButtonElement>('#floor');
 
   let selected: SceneObject | undefined;
@@ -142,6 +197,7 @@ export function createEditor(host: EditorHost): Editor {
     const visible = center !== undefined && center.depth > 0.1;
     overlay.toggleAttribute('hidden', !visible || !selected);
     menu.hidden = !visible;
+    document.body.toggleAttribute('data-selected', visible);
     menu.classList.toggle('for-floor', !selected);
     if (!center || !visible) return;
     if (!selected) {
@@ -149,20 +205,37 @@ export function createEditor(host: EditorHost): Editor {
       return;
     }
 
-    const reach = selected.size * (selected.shape === 'cube' ? 1.5 : 1);
-    const radius = reach / pixelSize(center.depth) + 6;
+    const isBar = selected.shape === 'bar';
+    const isRound = selected.shape === 'sphere' || selected.shape === 'ring' || selected.shape === 'gem';
+    let radius = (selected.size * (isRound ? 1 : 1.5)) / pixelSize(center.depth) + 6;
+    let top = center.y - radius;
+    overlay.classList.toggle('for-bar', isBar);
+    if (isBar) {
+      const [a, b] = tipsOf(selected).map(toPage) as [ReturnType<typeof toPage>, ReturnType<typeof toPage>];
+      tips[0]!.setAttribute('transform', `translate(${a.x} ${a.y})`);
+      tips[1]!.setAttribute('transform', `translate(${b.x} ${b.y})`);
+      axis.setAttribute('x1', String(a.x));
+      axis.setAttribute('y1', String(a.y));
+      axis.setAttribute('x2', String(b.x));
+      axis.setAttribute('y2', String(b.y));
+      top = Math.min(a.y, b.y, top);
+      radius = Math.max(radius, Math.abs(a.x - b.x) / 2 + 20);
+    }
     for (const outline of outlines) {
       outline.setAttribute('cx', String(center.x));
       outline.setAttribute('cy', String(center.y));
       outline.setAttribute('r', String(radius));
     }
-    const top = center.y - radius;
     const knob = Math.max(16, top - 36);
     stem.setAttribute('x1', String(center.x));
     stem.setAttribute('x2', String(center.x));
     stem.setAttribute('y1', String(top));
     stem.setAttribute('y2', String(knob));
     lift.setAttribute('transform', `translate(${center.x} ${knob})`);
+    element('#motion').setAttribute('aria-pressed', String(selected.motion !== 'still'));
+    colorInput.parentElement!.hidden = !canBeColored(selected.material);
+    colorInput.value = selected.color ?? OWN_COLORS[selected.material] ?? '#ffffff';
+    colorInput.parentElement!.style.setProperty('--picked', colorInput.value);
     placeMenu(center.x, center.y, radius, selected.shape, selected.material);
   };
 
@@ -214,12 +287,25 @@ export function createEditor(host: EditorHost): Editor {
     object.center = [x, Math.max(lowestHeight(object, scene.floor), y), z];
   };
 
+  const isFull = () => {
+    if (scene.objects.length < MAX_OBJECTS) return false;
+    host.say(`The scene is full. Remove one of the ${MAX_OBJECTS} objects first.`);
+    return true;
+  };
   const create = (shape: Shape, material: ObjectMaterial): SceneObject | undefined => {
-    if (scene.objects.length >= MAX_OBJECTS) {
-      host.say(`The scene is full. Remove one of the ${MAX_OBJECTS} objects first.`);
-      return undefined;
-    }
-    const object: SceneObject = { shape, material, center: [0, 0, 0], size: 0.5, angle: shape === 'cube' ? 0.4 : 0 };
+    if (isFull()) return undefined;
+    const isBar = shape === 'bar';
+    const object: SceneObject = {
+      shape,
+      material,
+      center: [0, 0, 0],
+      size: isBar ? 0.15 : 0.5,
+      angle: scene.camera.yaw + (isBar ? 0 : shape === 'ring' ? 0.5 : 0.4),
+      tilt: isBar ? 0.9 : 0,
+      halfLength: 1,
+      color: null,
+      motion: 'still',
+    };
     place(object, 0, 0, 0);
     slideTo(object, canvas.clientWidth / 2, canvas.clientHeight * 0.62);
     scene.objects.push(object);
@@ -232,6 +318,25 @@ export function createEditor(host: EditorHost): Editor {
     for (const object of scene.objects) place(object, ...object.center); // up onto the floor
     changed();
   };
+  const duplicate = (object: SceneObject) => {
+    if (isFull()) return;
+    const copy = { ...object };
+    const { right } = view();
+    place(copy, ...add(object.center, scale(normalize(right), object.size * 2.2)));
+    scene.objects.push(copy);
+    select(copy);
+    changed();
+  };
+  const turn = (object: SceneObject) => {
+    object.angle = (object.angle + TURN_STEP) % (2 * Math.PI);
+    changed();
+  };
+  const nextMotion = (object: SceneObject) => {
+    object.motion = MOTIONS[(MOTIONS.indexOf(object.motion) + 1) % MOTIONS.length]!;
+    changed();
+    host.motionChanged();
+    host.say(MOTION_NAMES[object.motion]);
+  };
   const remove = (object: SceneObject) => {
     scene.objects.splice(scene.objects.indexOf(object), 1);
     select(undefined);
@@ -241,26 +346,62 @@ export function createEditor(host: EditorHost): Editor {
   /** Puts the object's lowest point under a page position, at the height it already has. */
   const slideTo = (object: SceneObject, x: number, y: number) => {
     const ray = rayAt(x, y);
-    const distance = (object.center[1] - object.size - ray.origin[1]) / ray.dir[1];
+    const distance = (object.center[1] - reachDown(object) - ray.origin[1]) / ray.dir[1];
     if (!(distance > NEAREST_DRAG && distance < FARTHEST_DRAG)) return; // above the horizon, too close or too far
     const point = add(ray.origin, scale(ray.dir, distance));
     place(object, point[0], object.center[1], point[2]);
     changed();
   };
 
+  /** Moves one tip of a bar to a page position. The other tip stays where it is. */
+  const dragTip = (bar: SceneObject, index: number, x: number, y: number) => {
+    const ends = tipsOf(bar);
+    const fixed = ends[1 - index]!;
+    let tip: Vec3 | undefined;
+    for (const other of scene.objects) {
+      if (other === bar || other.shape !== 'bar') continue;
+      tip ??= tipsOf(other).find((each) => {
+        const spot = toPage(each);
+        return spot.depth > 0 && Math.hypot(spot.x - x, spot.y - y) < SNAP_DISTANCE;
+      });
+    }
+    if (!tip) {
+      // Moves in an upright plane that faces the camera, or flat when seen from above.
+      const { yaw, pitch } = scene.camera;
+      const facing: Vec3 = Math.abs(pitch) > 1 ? [0, 1, 0] : [Math.sin(yaw), 0, Math.cos(yaw)];
+      const ray = rayAt(x, y);
+      const distance = dot(add(ends[index]!, scale(ray.origin, -1)), facing) / dot(ray.dir, facing);
+      if (!(distance > 0.5 && distance < FARTHEST_DRAG)) return;
+      tip = add(ray.origin, scale(ray.dir, distance));
+      const lowest = scene.floor === null ? WATER_LEVEL : bar.size * 0.6;
+      tip = [tip[0], Math.max(lowest, tip[1]), tip[2]];
+    }
+    const [from, to] = index === 0 ? [tip, fixed] : [fixed, tip];
+    const along = add(to, scale(from, -1));
+    const length = Math.hypot(...along);
+    if (length < 2 * BAR_POINT * bar.size) return;
+    bar.halfLength = length / 2;
+    bar.angle = Math.atan2(-along[2], along[0]);
+    bar.tilt = Math.asin(clamp(along[1] / length, -1, 1));
+    place(bar, ...scale(add(from, to), 0.5));
+    changed();
+  };
+
+  type Press = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'clientX' | 'clientY'>;
   let stopFollowing: (() => void) | undefined;
   /** Follows one pointer until it is released. A press that does not move is a click. */
   const follow = (
-    start: PointerEvent,
+    start: Press,
     onMove: (event: PointerEvent) => void,
     onClick?: () => void,
     onCancel?: () => void,
   ) => {
     let moving = false;
+    const still = start.pointerType === 'touch' ? TAP_DISTANCE : CLICK_DISTANCE;
     const move = (event: PointerEvent) => {
       if (event.pointerId !== start.pointerId) return;
       if (!moving) {
-        if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < CLICK_DISTANCE) return;
+        if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < still) return;
         moving = true;
         host.startMoving();
       }
@@ -285,6 +426,30 @@ export function createEditor(host: EditorHost): Editor {
     addEventListener('pointercancel', end);
   };
 
+  /** Turns the camera around its target. */
+  const orbit = (start: Press, onClick?: () => void) => {
+    const { yaw, pitch } = scene.camera;
+    const perPixel = 3 / Math.min(canvas.clientWidth, canvas.clientHeight); // radians
+    follow(
+      start,
+      (move) => {
+        scene.camera.yaw = yaw - (move.clientX - start.clientX) * perPixel;
+        scene.camera.pitch = pitch + (move.clientY - start.clientY) * perPixel;
+        cameraTurned();
+      },
+      onClick,
+    );
+  };
+  /** Moves the camera so that the target follows the hand, by so many pixels from where it was. */
+  const pan = (from: Vec3, x: number, y: number) => {
+    const { right, up } = view();
+    const perPixel = (2 * scene.camera.distance) / canvas.clientHeight;
+    cameraMoved(add(from, add(scale(right, -x * perPixel), scale(up, y * perPixel))));
+  };
+  const zoomTo = (distance: number) => {
+    scene.camera.distance = clamp(distance, NEAREST_CAMERA, FARTHEST_CAMERA);
+  };
+
   /** Two fingers: spread to zoom, move together to travel. */
   const fingers = new Map<number, { x: number; y: number }>();
   const readFingers = () => {
@@ -298,20 +463,16 @@ export function createEditor(host: EditorHost): Editor {
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const now = readFingers();
     if (!pinch || !now) return;
-    scene.camera.distance = clamp((pinch.distance * pinch.spread) / now.spread, NEAREST_CAMERA, FARTHEST_CAMERA);
-    const { right, up } = view();
-    const perPixel = (2 * scene.camera.distance) / canvas.clientHeight;
-    cameraMoved(
-      add(
-        pinch.target,
-        add(scale(right, (pinch.x - now.x) * perPixel), scale(up, (now.y - pinch.y) * perPixel)),
-      ),
-    );
+    zoomTo((pinch.distance * pinch.spread) / now.spread);
+    pan(pinch.target, now.x - pinch.x, now.y - pinch.y);
   };
   const liftFinger = (event: PointerEvent) => {
     if (!fingers.delete(event.pointerId) || !pinch) return;
     pinch = undefined;
     host.endMoving();
+    // The finger that stays goes on looking around.
+    const [left] = fingers;
+    if (left) orbit({ pointerId: left[0], pointerType: 'touch', clientX: left[1].x, clientY: left[1].y });
   };
   addEventListener('pointermove', trackFinger);
   addEventListener('pointerup', liftFinger);
@@ -324,9 +485,42 @@ export function createEditor(host: EditorHost): Editor {
     return dot(dir, normalize(lightDir)) > Math.cos(Math.atan(discRadius) * 1.2);
   };
 
+  /** A finger may land beside an object and still get it. */
+  const pickAt = (x: number, y: number, isTouch: boolean) => {
+    const hit = pickObject(rayAt(x, y), scene.objects);
+    for (let i = 0; !hit && isTouch && i < 8; i++) {
+      const angle = (i * Math.PI) / 4;
+      const near = rayAt(x + Math.cos(angle) * FINGER_REACH, y + Math.sin(angle) * FINGER_REACH);
+      const object = pickObject(near, scene.objects);
+      if (object) return object;
+    }
+    return hit;
+  };
+
+  /** Like Blender: the wheel button turns the view, with Shift it travels, with Ctrl it zooms. */
+  const navigate = (event: PointerEvent) => {
+    const { target, distance } = scene.camera;
+    if (event.button === 2 || event.shiftKey) {
+      follow(event, (move) => pan(target, move.clientX - event.clientX, move.clientY - event.clientY));
+    } else if (event.ctrlKey || event.metaKey) {
+      follow(event, (move) => {
+        zoomTo(distance * Math.exp((move.clientY - event.clientY) * 0.006));
+        cameraTurned();
+      });
+    } else {
+      orbit(event);
+    }
+  };
+
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || isLocked()) return;
-    if (event.pointerType === 'touch') {
+    if (isLocked()) return;
+    if (event.button === 1 || event.button === 2 || (event.button === 0 && event.altKey)) {
+      navigate(event);
+      return;
+    }
+    if (event.button !== 0) return;
+    const isTouch = event.pointerType === 'touch';
+    if (isTouch) {
       fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const start = fingers.size === 2 && readFingers();
       if (start) {
@@ -337,36 +531,35 @@ export function createEditor(host: EditorHost): Editor {
       if (fingers.size > 1) return;
     }
     const ray = rayAt(event.clientX, event.clientY);
-    const object = pickObject(ray, scene.objects);
+    const object = pickAt(event.clientX, event.clientY, isTouch);
 
-    if (object) {
+    // Objects fill a small screen. There, only the selected one follows the finger, so there is room to look around.
+    if (object && (!isTouch || object === selected)) {
       select(object);
-      const base = toPage([object.center[0], object.center[1] - object.size, object.center[2]]);
+      const base = toPage([object.center[0], object.center[1] - reachDown(object), object.center[2]]);
       const offsetX = base.x - event.clientX;
       const offsetY = base.y - event.clientY;
       follow(event, (move) => slideTo(object, move.clientX + offsetX, move.clientY + offsetY));
-    } else if (isOnSun(ray.dir)) {
+    } else if (!object && isOnSun(ray.dir)) {
       follow(event, (move) => {
         const [x, y, z] = rayAt(move.clientX, move.clientY).dir;
         host.setLightDir(normalize([x, Math.max(0.02, y), z]));
       });
     } else {
-      const { yaw, pitch } = scene.camera;
-      follow(
-        event,
-        (move) => {
-          const turn = 3 / canvas.clientHeight; // radians per pixel
-          scene.camera.yaw = yaw - (move.clientX - event.clientX) * turn;
-          scene.camera.pitch = pitch + (move.clientY - event.clientY) * turn;
-          cameraTurned();
-        },
-        () => {
-          if (scene.floor !== null && isOnFloor(ray)) selectFloor(floorPoint(ray));
-          else select(undefined);
-        },
-      );
+      orbit(event, () => {
+        if (object) select(object);
+        else if (scene.floor !== null && isOnFloor(ray)) selectFloor(floorPoint(ray));
+        else select(undefined);
+      });
     }
   });
+  // No scrolling with the wheel button, and no menu on the button that travels.
+  addEventListener('mousedown', (event) => {
+    if (event.button === 1) event.preventDefault();
+  });
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  // Safari zooms the whole page with two fingers unless it is told not to.
+  document.addEventListener('gesturestart', (event) => event.preventDefault());
 
   canvas.addEventListener('pointermove', (event) => {
     if (event.buttons) return;
@@ -390,8 +583,10 @@ export function createEditor(host: EditorHost): Editor {
         wheelTimer = 0;
         host.endMoving();
       }, 250);
-      const distance = scene.camera.distance * Math.exp(event.deltaY * 0.001);
-      scene.camera.distance = clamp(distance, NEAREST_CAMERA, FARTHEST_CAMERA);
+      const pixels = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 33 : 1);
+      // Two fingers on a trackpad arrive as small steps with Ctrl.
+      const step = event.ctrlKey ? clamp(pixels, -20, 20) * 0.01 : clamp(pixels, -300, 300) * 0.001;
+      zoomTo(scene.camera.distance * Math.exp(step));
       cameraTurned();
     },
     { passive: false },
@@ -408,20 +603,36 @@ export function createEditor(host: EditorHost): Editor {
     });
   });
 
+  tips.forEach((tip, index) => {
+    tip.addEventListener('pointerdown', (event) => {
+      const bar = selected;
+      if (event.button !== 0 || !bar) return;
+      const spot = toPage(tipsOf(bar)[index]!);
+      const offsetX = spot.x - event.clientX;
+      const offsetY = spot.y - event.clientY;
+      follow(event, (move) => dragTip(bar, index, move.clientX + offsetX, move.clientY + offsetY));
+    });
+  });
+
   const resize = (factor: number) => {
     if (!selected) return;
-    const bottom = selected.center[1] - selected.size;
-    selected.size = Math.min(MAX_SIZE, Math.max(MIN_SIZE, selected.size * factor));
-    place(selected, selected.center[0], bottom + selected.size, selected.center[2]);
+    const bottom = selected.center[1] - reachDown(selected);
+    if (selected.shape === 'bar') {
+      // Only thicker or thinner. The tips set the length.
+      selected.size = clamp(selected.size * factor, MIN_THICKNESS, selected.halfLength / (2 * BAR_POINT));
+    } else {
+      selected.size = clamp(selected.size * factor, MIN_SIZE, MAX_SIZE);
+    }
+    place(selected, selected.center[0], bottom + reachDown(selected), selected.center[2]);
     changed();
   };
 
   const trayButtons = new Map<ObjectMaterial, HTMLButtonElement>();
   const setTrayShape = (shape: Shape) => {
     trayShape = shape;
-    for (const button of shapeButtons) button.setAttribute('aria-pressed', String(button.dataset.shape === shape));
+    for (const [each, button] of shapeButtons) button.setAttribute('aria-pressed', String(each === shape));
     for (const [material, button] of trayButtons) {
-      const name = `${MATERIAL_NAMES[material]} ${shape}`;
+      const name = `${MATERIAL_NAMES[material]} ${SHAPE_NAMES[shape]}`;
       button.title = `${name}: drag it into the picture`;
       button.setAttribute('aria-label', `Add ${name.toLowerCase()}`);
       button.querySelector('img')!.src = thumbnail(shape, material);
@@ -445,16 +656,16 @@ export function createEditor(host: EditorHost): Editor {
     button.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       let object: SceneObject | undefined;
-      let isFull = false;
+      let refused = false;
       follow(
         event,
         (move) => {
           // A sideways finger is about to scroll the tray.
           const isSideways = Math.abs(move.clientX - event.clientX) > Math.abs(move.clientY - event.clientY);
           if (!object && move.pointerType === 'touch' && isSideways) return;
-          if (!object && !isFull) {
+          if (!object && !refused) {
             object = create(trayShape, material);
-            isFull = !object;
+            refused = !object;
             select(object);
           }
           if (object) slideTo(object, move.clientX, move.clientY + 24);
@@ -471,8 +682,21 @@ export function createEditor(host: EditorHost): Editor {
     trayButtons.set(material, button);
     tray.append(button);
   }
-  for (const button of shapeButtons) {
-    button.addEventListener('click', () => setTrayShape(button.dataset.shape === 'cube' ? 'cube' : 'sphere'));
+  for (const shape of SHAPES) {
+    const button = document.createElement('button');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', SHAPE_ICONS[shape]);
+    icon.append(path);
+    button.type = 'button';
+    button.title = `${SHAPE_NAMES[shape][0]!.toUpperCase()}${SHAPE_NAMES[shape].slice(1)}`;
+    button.setAttribute('aria-label', button.title);
+    button.append(icon);
+    button.addEventListener('click', () => setTrayShape(shape));
+    shapeButtons.set(shape, button);
+    element('#shapes').append(button);
   }
   setTrayShape(trayShape);
   floorButton.addEventListener('click', () => setFloor(scene.floor === null ? floorMaterial : null));
@@ -491,6 +715,7 @@ export function createEditor(host: EditorHost): Editor {
     button.addEventListener('click', () => {
       if (selected) {
         selected.material = material;
+        selected.color = null;
         changed();
       } else if (floorSpot) {
         setFloor(material);
@@ -501,6 +726,15 @@ export function createEditor(host: EditorHost): Editor {
   }
   element('#smaller').addEventListener('click', () => resize(1 / SIZE_STEP));
   element('#larger').addEventListener('click', () => resize(SIZE_STEP));
+  element('#turn').addEventListener('click', () => selected && turn(selected));
+  element('#motion').addEventListener('click', () => selected && nextMotion(selected));
+  element('#duplicate').addEventListener('click', () => selected && duplicate(selected));
+  element('#deselect').addEventListener('click', () => select(undefined));
+  colorInput.addEventListener('input', () => {
+    if (!selected) return;
+    selected.color = colorInput.value;
+    changed();
+  });
   element('#remove').addEventListener('click', () => {
     if (selected) remove(selected);
     else setFloor(null);
@@ -532,7 +766,7 @@ export function createEditor(host: EditorHost): Editor {
     requestAnimationFrame(fly);
   };
   addEventListener('keydown', (event) => {
-    if (isLocked() || !(event.code in flyKeys) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isLocked() || !(event.code in flyKeys) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const isFlying = held.size > 0;
     held.add(event.code);
     if (isFlying) return;
@@ -549,11 +783,34 @@ export function createEditor(host: EditorHost): Editor {
     resetView.hidden = true;
   });
 
+  /** Views along an axis on the number pad, and a closer look at the selected object, as in Blender. */
   addEventListener('keydown', (event) => {
+    if (isLocked() || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { camera } = scene;
+    if ((event.code === 'KeyF' || event.code === 'NumpadDecimal') && selected) {
+      camera.target = selected.center;
+      zoomTo(6 * (selected.shape === 'bar' ? selected.halfLength : selected.size));
+    } else if (event.code === 'Numpad1') {
+      camera.yaw = 0;
+      camera.pitch = 0;
+    } else if (event.code === 'Numpad3') {
+      camera.yaw = QUARTER;
+      camera.pitch = 0;
+    } else if (event.code === 'Numpad7') {
+      camera.pitch = QUARTER;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    cameraTurned();
+  });
+
+  addEventListener('keydown', (event) => {
+    if (isLocked()) return;
     if (event.key === 'Escape' && floorSpot) select(undefined);
     if (!selected || event.ctrlKey || event.metaKey || event.altKey) return;
     // Arrows follow the camera, snapped to the nearest side of the board.
-    const quarter = Math.round(scene.camera.yaw / (Math.PI / 2)) * (Math.PI / 2);
+    const quarter = Math.round(scene.camera.yaw / QUARTER) * QUARTER;
     const right: Vec3 = [Math.cos(quarter) * KEY_STEP, 0, -Math.sin(quarter) * KEY_STEP];
     const away: Vec3 = [-Math.sin(quarter) * KEY_STEP, 0, -Math.cos(quarter) * KEY_STEP];
     const steps: Record<string, Vec3> = {
@@ -568,8 +825,14 @@ export function createEditor(host: EditorHost): Editor {
     if (step) {
       place(selected, ...add(selected.center, step));
       changed();
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+    } else if (event.key === 'Delete' || event.key === 'Backspace' || event.code === 'KeyX') {
       remove(selected);
+    } else if (event.code === 'KeyR') {
+      turn(selected);
+    } else if (event.code === 'KeyM') {
+      nextMotion(selected);
+    } else if (event.code === 'KeyD' && event.shiftKey) {
+      duplicate(selected);
     } else if (event.key === 'Escape') {
       select(undefined);
     } else {

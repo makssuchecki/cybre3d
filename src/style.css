@@ -12,6 +12,13 @@ body {
   height: 100%;
   margin: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
   background: var(--ink);
   color: var(--ink);
   font: 400 12px/1.5 Michroma, sans-serif;
@@ -87,6 +94,7 @@ label {
 }
 
 .lens img {
+  pointer-events: none;
   position: absolute;
   inset: 6px;
   width: calc(100% - 12px);
@@ -113,6 +121,44 @@ label {
   box-shadow: 0 2px 3px rgb(32 37 26 / 0.6);
   font-size: 16px;
   line-height: 34px;
+  text-align: center;
+}
+
+.knob svg {
+  display: block;
+  width: 18px;
+  margin: auto;
+}
+
+.knob path,
+#shapes path {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+/* The knob is the swatch. The real colour input lies over it, unseen. */
+label.knob {
+  position: relative;
+  background: radial-gradient(circle at 50% 15%, rgb(255 255 255 / 0.8), transparent 45%), var(--picked);
+  border: 4px solid var(--light);
+  box-sizing: border-box;
+}
+
+#color {
+  position: absolute;
+  inset: -4px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#deselect,
+#tabs {
+  display: none;
 }
 
 .knob:active,
@@ -244,22 +290,28 @@ button:disabled,
 }
 
 #shapes {
-  display: flex;
+  display: grid;
   flex: none;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
+  grid-template-columns: repeat(4, 28px);
+  align-content: center;
+  gap: 2px;
 }
 
 #shapes button {
-  padding: 3px 9px 4px;
-  border-radius: 10px;
-  font-size: 10px;
+  height: 28px;
+  padding: 4px;
+  border-radius: 9px;
 }
 
 #shapes button[aria-pressed='true'] {
   background: var(--ink);
   color: var(--light);
+}
+
+#shapes svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 #floor svg {
@@ -430,6 +482,12 @@ progress::-moz-progress-bar {
   transform: translateX(4px);
 }
 
+#scenes .tile {
+  background: repeating-conic-gradient(var(--ink) 0 25%, var(--deep) 0 50%) 0 0 / 26px 26px;
+  color: var(--shine);
+  text-shadow: 0 0 4px var(--ink), 0 0 4px var(--ink), 0 0 4px var(--ink);
+}
+
 #scenes span {
   position: absolute;
   bottom: -2px;
@@ -449,7 +507,7 @@ progress::-moz-progress-bar {
   object-fit: contain;
 }
 
-[data-studio] :is(#console, #scenes, #plate) {
+[data-studio] :is(#console, #console > *, #scenes, #plate) {
   display: none;
 }
 
@@ -458,11 +516,11 @@ progress::-moz-progress-bar {
   top: 50%;
   right: 16px;
   display: grid;
-  gap: 18px;
+  gap: 12px;
   box-sizing: border-box;
   width: 360px;
   max-height: calc(100% - 32px);
-  padding: 26px 24px;
+  padding: 22px 24px 0;
   overflow: auto;
   scrollbar-width: none;
   border-radius: 14px 46px 46px 14px;
@@ -488,7 +546,10 @@ progress::-moz-progress-bar {
   gap: 6px;
 }
 
-#qualities {
+#qualities,
+#looks,
+#camera-motions,
+#lengths {
   grid-template-columns: 1fr 1fr 1fr;
 }
 
@@ -527,7 +588,7 @@ progress::-moz-progress-bar {
   display: grid;
   align-content: center;
   gap: 8px;
-  min-height: 74px;
+  min-height: 64px;
   padding: 12px 16px;
   border-radius: 14px;
   overflow-wrap: anywhere;
@@ -537,8 +598,19 @@ progress::-moz-progress-bar {
   margin: 0;
 }
 
+/* Always in reach, also when the rest has to scroll. */
 #studio .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
   justify-content: space-between;
+  margin: 0 -24px;
+  padding: 10px 24px 18px;
+  background: linear-gradient(transparent, rgb(168 175 144) 12px);
+}
+
+#looks button {
+  font-size: 10px;
 }
 
 #studio .actions > button {
@@ -551,6 +623,84 @@ progress::-moz-progress-bar {
   background: none;
   color: var(--ink);
   text-decoration: underline;
+}
+
+/* Asking Claude */
+
+#claude {
+  box-sizing: border-box;
+  width: min(420px, 100% - 24px);
+  max-height: calc(100% - 24px);
+  padding: 24px;
+  border: 0;
+  border-radius: 14px 46px 46px;
+  color: inherit;
+  overflow: auto;
+}
+
+#claude[open] {
+  display: grid;
+  gap: 10px;
+}
+
+#claude::backdrop {
+  background: rgb(32 37 26 / 0.45);
+}
+
+#claude :is(h2, p) {
+  margin: 0;
+}
+
+#claude h2 {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+#claude textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--shine);
+  box-shadow: inset 0 2px 5px rgb(32 37 26 / 0.6);
+  color: inherit;
+  font: 16px/1.4 system-ui, sans-serif; /* phones zoom in on smaller text */
+  resize: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#claude button {
+  justify-self: end;
+  padding: 10px 16px 11px;
+  border-radius: 22px;
+  background: var(--ink);
+  color: var(--light);
+}
+
+#claude form {
+  justify-self: start;
+}
+
+#claude form button {
+  padding-left: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+}
+
+#claude a {
+  color: inherit;
+}
+
+#claude .lcd {
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+
+#claude .lcd:empty {
+  display: none;
 }
 
 /* Selected object */
@@ -588,6 +738,26 @@ progress::-moz-progress-bar {
   touch-action: none;
 }
 
+#selection .tip {
+  display: none;
+  cursor: grab;
+}
+
+#selection .axis {
+  display: none;
+  stroke: var(--shine);
+  stroke-width: 2;
+  stroke-dasharray: 5 5;
+}
+
+#selection.for-bar .outline {
+  display: none;
+}
+
+#selection.for-bar :is(.tip, .axis) {
+  display: inline;
+}
+
 /* A bigger area for fingers. */
 #selection .reach {
   fill: none;
@@ -609,17 +779,28 @@ progress::-moz-progress-bar {
 }
 
 #object-menu .actions {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-around;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-content: space-around;
+  justify-items: center;
 }
 
 /* The floor has one size. */
-.for-floor :is(#smaller, #larger) {
+.for-floor :is(#smaller, #larger, #turn, #motion, #duplicate, label) {
   display: none;
 }
 
-@media (max-width: 900px) {
+#motion[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--light);
+}
+
+/* The marks around the selected object would stay behind while it moves. */
+[data-playing] #selection {
+  display: none;
+}
+
+@media (min-width: 601px) and (max-width: 900px) and (min-height: 501px) {
   #console {
     flex-wrap: wrap;
     justify-content: space-between;
@@ -654,33 +835,302 @@ progress::-moz-progress-bar {
   }
 }
 
-@media (max-width: 600px) {
-  body {
-    font-size: 11px;
+/* A phone: one tray at a time above a row of tabs. Lying down, everything goes in one row. */
+
+@media (max-width: 600px), (max-height: 500px) {
+  :root {
+    --left: max(8px, env(safe-area-inset-left));
+    --right: max(8px, env(safe-area-inset-right));
+    --bottom: max(8px, env(safe-area-inset-bottom));
+    --row: 48px;
+    --tray: 72px;
+    --tray-left: var(--left);
+    --tray-right: var(--right);
+    --tray-bottom: calc(var(--bottom) + var(--row) + 6px);
+  }
+
+  .wide {
+    display: none;
+  }
+
+  #top {
+    top: max(8px, env(safe-area-inset-top));
+    right: var(--right);
+    bottom: auto;
+    left: var(--left);
+    max-width: none;
   }
 
   #plate {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    row-gap: 6px;
-    padding: 8px 18px 10px 8px;
+    gap: 6px;
+    padding: 4px;
+    border-radius: 8px 26px 26px 8px;
   }
 
-  #message {
-    order: 1;
-    width: 100%;
-    padding-left: 6px;
+  #plate h1 {
+    padding: 14px 8px;
+    font-size: 12px;
   }
 
   #plate .actions {
-    margin-right: -8px;
+    margin: 0;
   }
 
   #plate .actions > :is(button, label) {
-    padding: 5px 9px 6px;
+    min-height: 40px;
+    padding: 0 9px;
+    border-radius: 20px;
+    font-size: 10px;
+    line-height: 40px;
+  }
+
+  #message {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    padding: 6px 12px 7px;
+    border-radius: 6px 16px 16px;
+    background: var(--ink);
+    color: var(--light);
+    font-size: 11px;
+    pointer-events: none;
+    transition: opacity 0.4s;
+  }
+
+  :is(#reset-view, #play) {
+    position: absolute !important;
+    top: calc(100% + 8px);
+    right: 0;
+  }
+
+  #play {
+    top: calc(100% + 56px);
+  }
+
+  #message:not(:empty) {
+    max-width: calc(100% - 110px);
+  }
+
+  [data-quiet] #message {
+    opacity: 0;
+  }
+
+  #console {
+    display: contents;
+  }
+
+  #tabs {
+    position: fixed;
+    bottom: var(--bottom);
+    left: var(--left);
+    display: flex;
+    box-sizing: border-box;
+    width: calc(100% - var(--left) - var(--right) - 90px);
+    height: var(--row);
+    padding: 5px;
+    border-radius: 24px;
+  }
+
+  #tabs button {
+    flex: 1 1 auto;
+    padding: 0 2px;
+    border-radius: 19px;
     font-size: 10px;
   }
 
+  #tabs button[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--light);
+  }
+
+  #shutter {
+    position: fixed;
+    right: var(--right);
+    bottom: var(--bottom);
+    width: 84px;
+    height: var(--row);
+    border-radius: 24px;
+  }
+
+  #shutter .lcd {
+    inset: 5px;
+    border-radius: 19px;
+    font-size: 11px;
+  }
+
+  :is(#deck, #scenes, #land) {
+    position: fixed;
+    right: var(--tray-right);
+    bottom: var(--tray-bottom);
+    left: var(--tray-left);
+    box-sizing: border-box;
+    width: auto;
+    height: var(--tray);
+    margin: 0;
+    border-radius: 28px;
+  }
+
+  #deck {
+    align-items: center;
+    gap: 12px;
+    padding: 0 14px;
+  }
+
+  #shapes {
+    grid-template-columns: repeat(4, 32px);
+  }
+
+  #shapes button {
+    height: 32px;
+  }
+
+  #scenes {
+    flex-direction: row;
+    gap: 8px;
+    padding: 0 0 4px;
+    border-radius: 0;
+  }
+
+  #scenes button {
+    width: 104px;
+    height: 66px;
+  }
+
+  #land {
+    flex-direction: row;
+    justify-content: space-evenly;
+  }
+
+  #new-mountains,
+  #import {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: auto;
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 22px;
+    background: var(--ink);
+    color: var(--light);
+    font-size: 11px;
+  }
+
+  #new-mountains svg {
+    width: 30px;
+    margin: 0;
+    fill: currentcolor;
+  }
+
+  [data-tab='objects'] :is(#scenes, #land, #floor, #moods),
+  [data-tab='scenes'] :is(#deck, #land),
+  [data-tab='sky'] :is(#scenes, #land, #shapes, #objects),
+  [data-tab='land'] :is(#deck, #scenes),
+  [data-selected] :is(#deck, #scenes, #land, #tabs, #shutter) {
+    display: none;
+  }
+
+  [data-tab='sky'] #deck {
+    padding-bottom: 6px;
+  }
+
+  /* Takes the place of the trays while something is selected, so it never covers the picture. */
+  #object-menu {
+    top: auto !important;
+    right: var(--right);
+    bottom: var(--bottom);
+    left: var(--left) !important;
+    z-index: 2;
+    box-sizing: border-box;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+    height: calc(var(--tray) + var(--row) + 6px);
+    padding: 9px 12px;
+    border-radius: 34px;
+  }
+
+  #object-menu :is(.materials, .actions) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+
+  #object-menu .materials {
+    min-width: 0;
+    padding: 4px;
+    margin: -4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+
+  #object-menu .materials button {
+    touch-action: pan-x;
+  }
+
+  #object-menu .knob,
+  #color {
+    flex: 0 1 42px;
+    width: 42px;
+    height: 42px;
+    line-height: 42px;
+  }
+
+  #deselect {
+    display: block;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 21px;
+    background: var(--ink);
+    color: var(--light);
+  }
+}
+
+@media (min-width: 601px) and (max-height: 500px) {
+  :root {
+    --row: 60px;
+    --tray: 60px;
+    --tray-left: calc(var(--left) + 246px);
+    --tray-right: calc(var(--right) + 90px);
+    --tray-bottom: var(--bottom);
+  }
+
+  #tabs {
+    width: 240px;
+  }
+
+  :is(#tabs, #shutter, #deck, #land) {
+    border-radius: 30px;
+  }
+
+  #shutter .lcd,
+  #tabs button {
+    border-radius: 25px;
+  }
+
+  #shapes {
+    grid-template-columns: repeat(8, 32px);
+  }
+
+  #scenes button {
+    height: 56px;
+  }
+
+  #deck .lens {
+    width: 46px;
+    height: 46px;
+  }
+
+  #object-menu {
+    flex-direction: row;
+    height: 66px;
+    padding: 6px 12px;
+  }
+}
+
+@media (max-width: 600px) {
   [data-studio] #view {
     width: 100%;
     height: calc(100% - 400px);
@@ -689,12 +1139,12 @@ progress::-moz-progress-bar {
   #studio {
     top: auto;
     right: 8px;
-    bottom: calc(8px + env(safe-area-inset-bottom));
+    bottom: max(8px, env(safe-area-inset-bottom));
     left: 8px;
     gap: 12px;
     width: auto;
     max-height: 384px;
-    padding: 16px 18px;
+    padding: 16px 18px 0;
     border-radius: 34px;
     transform: none;
   }
@@ -702,73 +1152,6 @@ progress::-moz-progress-bar {
   #studio .lcd {
     min-height: 56px;
     padding: 8px 14px;
-  }
-
-  /* Takes the place of the tray while an object is selected, so it never covers the picture. */
-  #object-menu {
-    top: auto !important;
-    right: 12px;
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    left: 12px !important;
-    z-index: 2;
-    box-sizing: border-box;
-    justify-content: space-evenly;
-    height: 88px;
-  }
-
-  body:has(#object-menu:not([hidden])) #deck {
-    visibility: hidden;
-  }
-
-  #object-menu :is(.materials, .actions) {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-  }
-
-  #object-menu .materials {
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  #top {
-    right: 0;
-    bottom: auto;
-    gap: 14px;
-    max-width: none;
-  }
-
-  #plate {
-    width: calc(100% - 16px);
-  }
-
-  #scenes {
-    flex-direction: row;
-    box-sizing: border-box;
-    width: 100%;
-    padding-right: 16px;
-  }
-
-  #scenes button {
-    width: 104px;
-    height: 66px;
-  }
-
-  #scenes span {
-    font-size: 9px;
-  }
-
-  #object-menu .knob {
-    width: 40px;
-    height: 40px;
-    line-height: 40px;
-  }
-
-  #object-menu .lens {
-    width: 52px;
-    height: 52px;
   }
 }
 
@@ -778,8 +1161,16 @@ progress::-moz-progress-bar {
   background: var(--ink) center / cover;
 }
 
-[data-failed] :is(#view, #console, #scenes, #studio, #plate .actions, #selection, #object-menu) {
+[data-failed] :is(#claude, #view, #console, #scenes, #studio, #plate .actions, #selection, #object-menu) {
   display: none;
+}
+
+[data-failed] #message:not(:empty) {
+  position: static;
+  max-width: none;
+  background: none;
+  color: inherit;
+  opacity: 1;
 }
 
 [data-failed] #top {

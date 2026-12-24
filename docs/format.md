@@ -26,11 +26,23 @@ CYBRE3D keeps scenes and skies in JSON. Every file has a `format` and a `version
 |---|---|
 | `camera` | Looks at `target` from `distance` away. `yaw` turns around it, `pitch` goes up. |
 | `floor` | A material, or `null` for open water. |
-| `objects` | Up to 16. `size` is the radius of a sphere or half the edge of a cube. `angle` turns around the vertical axis. |
+| `objects` | Up to 32, see below. |
 | `sky` | The name of a sky in [`src/presets/skies`](../src/presets/skies), or all of its values. Saved scenes always hold the values. |
 | `mountains` | `{ "seed": number }`, `{ "picture": "data:image/png;base64,..." }`, or `null` for open sea. |
+| `look` | How the picture is shown: `clean`, `vga`, `colors256`, `film` or `crt`. `clean` when left out. |
+| `motion` | The loop of the animation: `{ "camera": "still", "sway" or "around", "seconds": 2 to 12 }`. Still when left out. |
 
-Shapes: `sphere`, `cube`.
+| Field of an object | Meaning |
+|---|---|
+| `size` | Radius of a sphere or ring, half the thickness of a bar, half the height of the rest. |
+| `angle` | Turns around the vertical axis. 0 when left out. |
+| `tilt` | Leans to the side, before the turn. 0 when left out. |
+| `halfLength` | Half the length of a bar, from tip to tip. |
+| `color` | `"#c0ffee"`, or `null` for the colour of the material. Only for `chrome`, `gold`, `glass` and `red`. |
+| `motion` | What it does during the loop: `still`, `spin`, `float` or `circle` around the middle of the scene. |
+
+Shapes: `sphere`, `cube`, `bar`, `cylinder`, `cone`, `pyramid`, `gem`, `ring`.
+
 Materials: `chrome`, `gold`, `glass`, `red`, `checker`, `marble`, `wood`, `alien`, `lava`.
 
 The scenes in [`src/presets/scenes`](../src/presets/scenes) also have a `name`, which is shown in the list.
@@ -38,6 +50,10 @@ The scenes in [`src/presets/scenes`](../src/presets/scenes) also have a `name`, 
 ## Sky
 
 A file with `"format": "cybre3d-sky"`, a `name` and a `sky`. The values are explained next to the `Mood` type in [`src/moods.ts`](../src/moods.ts).
+
+## Links
+
+A link holds the same JSON after `#s=`, compressed with raw deflate and written as base64url. It is checked in the same way as a file. Mountains from a picture do not fit in it.
 
 ## What opening a file does
 

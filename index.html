@@ -27,6 +27,9 @@
         <circle class="reach" r="24" />
         <circle r="13" />
       </g>
+      <line class="axis" />
+      <g class="lift tip"><circle class="reach" r="24" /><circle r="9" /></g>
+      <g class="lift tip"><circle class="reach" r="24" /><circle r="9" /></g>
     </svg>
 
     <div id="object-menu" class="gel" role="group" aria-label="Selected object" hidden>
@@ -34,7 +37,18 @@
       <div class="actions">
         <button id="smaller" class="knob" type="button" aria-label="Smaller" title="Smaller">−</button>
         <button id="larger" class="knob" type="button" aria-label="Larger" title="Larger">+</button>
-        <button id="remove" class="knob" type="button" aria-label="Remove" title="Remove">×</button>
+        <button id="turn" class="knob" type="button" aria-label="Turn" title="Turn (R)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.500-5.400M17 2v5h-5" /></svg>
+        </button>
+        <button id="motion" class="knob" type="button" aria-label="Change motion" title="Motion: still, spin, float, circle (M)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14c3-8 6-8 9 0s7 8 11-2M18 11l4-1 1 4" /></svg>
+        </button>
+        <button id="duplicate" class="knob" type="button" aria-label="Duplicate" title="Duplicate (Shift+D)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h11v11H8zM5 15V5h10" /></svg>
+        </button>
+        <label class="knob" title="Colour"><input id="color" type="color" aria-label="Colour" /></label>
+        <button id="remove" class="knob" type="button" aria-label="Remove" title="Remove (X)">×</button>
+        <button id="deselect" type="button">Done</button>
       </div>
     </div>
 
@@ -43,23 +57,32 @@
         <h1>CYBRE3D</h1>
         <p id="message" role="status">Starting…</p>
         <div class="actions">
-          <button id="reset-view" type="button" hidden>Reset view</button>
+          <button id="reset-view" type="button" hidden>Reset<span class="wide"> view</span></button>
+          <button id="play" type="button" aria-pressed="false" title="Play or pause (Space)" hidden>Play</button>
           <button id="undo" type="button" disabled>Undo</button>
           <label>Open<input id="open-scene" class="file" type="file" accept=".json,application/json" /></label>
           <button id="save-scene" type="button">Save</button>
+          <button id="share" type="button">Share</button>
         </div>
       </header>
-      <nav id="scenes" aria-label="Ready scenes"></nav>
+      <nav id="scenes" aria-label="Ready scenes">
+        <button id="surprise" class="tile" type="button">Surprise me</button>
+        <button id="open-claude" class="tile" type="button">Ask Claude</button>
+      </nav>
     </div>
 
     <div id="console">
-      <div class="gel pod">
-        <button id="open-studio" class="lcd" type="button">Render picture</button>
+      <div id="tabs" class="gel" role="group" aria-label="Tools">
+        <button type="button" data-for="objects">Objects</button>
+        <button type="button" data-for="scenes">Scenes</button>
+        <button type="button" data-for="sky">Sky</button>
+        <button type="button" data-for="land">Land</button>
+      </div>
+      <div id="shutter" class="gel pod">
+        <button id="open-studio" class="lcd" type="button">Render<span class="wide"> picture</span></button>
       </div>
       <div id="deck" class="gel">
         <div id="shapes" role="group" aria-label="Shape of new objects">
-          <button type="button" data-shape="sphere">Spheres</button>
-          <button type="button" data-shape="cube">Cubes</button>
         </div>
         <div id="objects" class="wells" role="group" aria-label="Objects"></div>
         <button id="floor" class="lens" type="button" title="Floor on or off">
@@ -83,7 +106,34 @@
       </div>
     </div>
 
+    <dialog id="claude" class="gel" aria-labelledby="claude-title">
+      <h2 id="claude-title">Ask Claude for a scene</h2>
+      <label for="wish">Describe it</label>
+      <textarea id="wish" rows="3" maxlength="2000" placeholder="A golden ring above black water, with a red moon"></textarea>
+      <button id="copy-wish" type="button">Copy for Claude</button>
+      <label for="answer">Paste the answer here</label>
+      <textarea id="answer" rows="3" spellcheck="false"></textarea>
+      <p id="claude-note" class="lcd" role="status"></p>
+      <p>
+        On a computer Claude can also change the scene directly.
+        <a href="https://github.com/makssuchecki/cybre3d/blob/main/docs/claude.md" target="_blank" rel="noopener noreferrer">How to connect it</a>
+      </p>
+      <form method="dialog"><button>Back to scene</button></form>
+    </dialog>
+
     <section id="studio" class="gel" aria-label="Render a picture" hidden>
+      <fieldset>
+        <legend>Make</legend>
+        <div id="kinds" class="choice"></div>
+      </fieldset>
+      <fieldset id="camera-motion" hidden>
+        <legend>Camera</legend>
+        <div id="camera-motions" class="choice"></div>
+      </fieldset>
+      <fieldset id="loop-length" hidden>
+        <legend>Length of the loop</legend>
+        <div id="lengths" class="choice"></div>
+      </fieldset>
       <fieldset>
         <legend>Size</legend>
         <div id="formats" class="choice"></div>
@@ -91,6 +141,10 @@
       <fieldset>
         <legend>Quality</legend>
         <div id="qualities" class="choice"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Look</legend>
+        <div id="looks" class="choice"></div>
       </fieldset>
       <fieldset>
         <label id="sign"><input id="signature" type="checkbox" checked /> Sign it “made with CYBRE3D”</label>

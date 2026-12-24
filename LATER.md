@@ -5,9 +5,7 @@ Ideas that are not in the first version. Before anything moves from here into th
 ## After v0.1, roughly in this order
 
 - Open preset format, so artists can contribute materials, skies and scenes
-- Sharing a scene by link
 - Cloud plane
-- Torus, cone, cylinder
 - Simple boolean operations
 - Full material editor
 - WebGL2 fallback for browsers without WebGPU
@@ -17,11 +15,8 @@ Ideas that are not in the first version. Before anything moves from here into th
 These would turn CYBRE3D into a different program.
 
 - Mesh modelling (polygons, NURBS)
+- A timeline with keyframes
 - PBR materials, global illumination, realism as a goal
-
-## Not in the first version, undecided after that
-
-- Animation
 
 ## Inbox
 
