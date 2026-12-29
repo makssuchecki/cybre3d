@@ -7,6 +7,7 @@ import {
   canBeColored,
   dot,
   FLOOR_SIZES,
+  findNearest,
   floorReach,
   isOnFloor,
   isTouching,
@@ -476,35 +477,65 @@ export function createEditor(host: EditorHost): Editor {
   };
   const createFromTray = (material: ObjectMaterial | undefined) =>
     typeof trayShape === 'string' ? create(trayShape, material ?? 'chrome') : createOwn(trayShape, material);
-  /** Moves a new object to where it touches no other and hides behind none, if there is such a place nearby. */
-  const moveToFreeSpot = (object: SceneObject): boolean => {
-    const [x, , z] = object.center;
-    const { position } = view();
-    const isFree = (spot: Vec3) =>
-      scene.objects.every((other) => {
-        if (other === object) return true;
-        const room = other.size + object.size;
-        const away = Math.hypot(other.center[0] - spot[0], other.center[2] - spot[2]);
-        // How far the other one is beside the line from the camera.
-        const line = normalize([spot[0] - position[0], 0, spot[2] - position[2]]);
-        const toOther: Vec3 = [other.center[0] - position[0], 0, other.center[2] - position[2]];
-        const along = dot(toOther, line);
-        const beside = Math.sqrt(Math.max(0, dot(toOther, toOther) - along * along));
-        const isInFront = along < Math.hypot(spot[0] - position[0], spot[2] - position[2]);
-        return away > room && (!isInFront || beside > 0.6 * room);
-      });
-    for (let reach = 0; reach < 5; reach += 0.5) {
-      for (let step = 0; step < 16; step++) {
-        const angle = scene.camera.yaw + (step * Math.PI) / 8;
-        const spot: Vec3 = [x + Math.sin(angle) * reach, 0, z + Math.cos(angle) * reach];
-        const isBeyondFloor = scene.floor !== null && Math.max(Math.abs(spot[0]), Math.abs(spot[2])) > floorReach(scene.floorSize) - 0.5;
-        const { x: pageX, y: pageY, depth } = toPage(spot);
-        const isVisible = depth > 2 && pageX > 160 && pageX < canvas.clientWidth - 160 && pageY < canvas.clientHeight * 0.85;
-        if (isBeyondFloor || !isVisible || !isFree(spot)) continue;
-        place(object, spot[0], object.center[1], spot[2]);
-        return true;
+  /** How much of these objects the camera sees past all the others, from 0 to 1. */
+  const visiblePart = (family: SceneObject[], middle: Vec3, reach: number): number => {
+    const { position, right, up } = view();
+    const [across, upward] = [normalize(right), normalize(up)];
+    let seen = 0;
+    let all = 0;
+    for (let row = -3; row <= 3; row++) {
+      for (let column = -3; column <= 3; column++) {
+        const point = add(middle, add(scale(across, (column / 3.5) * reach), scale(upward, (row / 3.5) * reach)));
+        const ray = { origin: position, dir: normalize(add(point, scale(position, -1))) };
+        if (!findNearest(ray, family)) continue;
+        all++;
+        const nearest = findNearest(ray, scene.objects);
+        if (nearest && family.includes(nearest.object)) seen++;
       }
     }
+    return all > 0 ? seen / all : 0;
+  };
+  /**
+   * Moves a new object to the nearest place where it touches no other and is in full view.
+   * Without such a place it goes where most of it shows, and the answer is false.
+   */
+  const moveToFreeSpot = (object: SceneObject): boolean => {
+    const edge = floorReach(scene.floorSize) - 0.5;
+    const isBeyondFloor = ([x, , z]: Vec3) => scene.floor !== null && Math.max(Math.abs(x), Math.abs(z)) > edge;
+    // A low camera meets the ground far behind the floor. Then the search starts where the camera looks.
+    const { target } = scene.camera;
+    const within = (value: number) => Math.max(-edge, Math.min(edge, value));
+    const start: Vec3 = isBeyondFloor(object.center) ? [within(target[0]), object.center[1], within(target[2])] : object.center;
+    const family = familyOf(object);
+    const widthOf = (each: SceneObject) => (each.shape === 'bar' ? each.halfLength : each.size);
+    // How wide it is around its centre, with everything joined to it.
+    const reach = Math.max(
+      ...family.map((each) => Math.hypot(each.center[0] - object.center[0], each.center[2] - object.center[2]) + widthOf(each)),
+    );
+    const others = scene.objects.filter((other) => !family.includes(other));
+    const margin = Math.min(160, canvas.clientWidth / 5);
+    const moveTo = (spot: Vec3) => {
+      const step = add(spot, scale(object.center, -1));
+      for (const each of family) each.center = add(each.center, step);
+    };
+    let best: { spot: Vec3; score: number } | undefined;
+    for (let away = 0; away < 5; away += 0.5) {
+      for (let step = 0; step < (away === 0 ? 1 : 16); step++) {
+        const angle = scene.camera.yaw + (step * Math.PI) / 8;
+        const spot: Vec3 = [start[0] + Math.sin(angle) * away, start[1], start[2] + Math.cos(angle) * away];
+        const { x, y, depth } = toPage(spot);
+        const isInPicture = depth > 2 && x > margin && x < canvas.clientWidth - margin && y > 0 && y < canvas.clientHeight * 0.78;
+        if (isBeyondFloor(spot) || !isInPicture) continue;
+        const touches = others.some(
+          (other) => Math.hypot(other.center[0] - spot[0], other.center[2] - spot[2]) <= widthOf(other) + reach,
+        );
+        moveTo(spot);
+        const score = visiblePart(family, spot, reach) * (touches ? 0.6 : 1);
+        if (!best || score > best.score) best = { spot, score };
+        if (score > 0.9) return true;
+      }
+    }
+    moveTo(best?.spot ?? start);
     return false;
   };
   const setFloor = (floor: ObjectMaterial | null) => {
@@ -1093,6 +1124,7 @@ export function createEditor(host: EditorHost): Editor {
     const addInMiddle = () => {
       const object = createFromTray(material);
       if (!object) return;
+      moveToFreeSpot(object);
       select(object);
       changed();
     };

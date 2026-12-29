@@ -466,7 +466,7 @@ async function start() {
     say,
   });
 
-  // Scenes from Claude
+  // The optional connection to Claude, only in the editor that mcp/server.mjs opens
 
   const claude = createClaude({
     scene,

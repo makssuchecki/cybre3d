@@ -1,6 +1,8 @@
 # CYBRE3D
 
-**Chrome spheres, fractal mountains and impossible skies, in your browser.**
+**Don't prompt it. Build it.**
+
+Chrome spheres, fractal mountains and impossible skies, in your browser.
 
 [![Five scenes rendered with CYBRE3D](docs/pictures/scenes.gif)](https://makssuchecki.github.io/cybre3d/)
 
@@ -32,7 +34,6 @@ The look came from technical limits, so CYBRE3D rebuilds the limits instead of p
 8. Show it all in 256 colours, on film or on an old tube screen
 9. Draw your own shapes with the pencil: an outline becomes a solid. Or open an SVG, OBJ, STL or GLB file. The star keeps a shape for your other scenes
 10. Share the scene as a link, save it to a file, or add it to the [community gallery](community/README.md)
-11. Describe a scene and let [your own Claude](docs/claude.md) build it
 
 Everything happens on your own device. Nothing is uploaded, and there is no account and no tracking. Saved pictures and videos carry the name and address of CYBRE3D, and nothing about you or your scene. The small signature in the corner can be switched off before rendering.
 

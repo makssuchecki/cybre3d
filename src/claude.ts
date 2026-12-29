@@ -1,5 +1,3 @@
-import format from '../docs/format.md?raw';
-import guide from '../mcp/guide.md?raw';
 import { readScene, writeScene } from './format';
 import { modelsOf, type Scene } from './scene';
 import { SKIES, SKY_IDS } from './skies';
@@ -46,69 +44,12 @@ function understand(value: unknown, current: Scene): Scene {
   return readScene(file);
 }
 
-/** Two ways to Claude: by copying and pasting, which works everywhere, and directly, in the editor that mcp/server.mjs opens. */
+/** The optional add-on from docs/claude.md: Claude works in the editor that mcp/server.mjs opens. Only that server gives out a key. */
 export function createClaude(host: ClaudeHost) {
-  const element = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
-  const dialog = element<HTMLDialogElement>('#claude');
-  const wish = element<HTMLTextAreaElement>('#wish');
-  const answer = element<HTMLTextAreaElement>('#answer');
-  const note = element<HTMLElement>('#claude-note');
-
-  const showAnswer = async () => {
-    const text = answer.value;
-    if (!text.trim()) return;
-    // The answer may have words around the scene.
-    const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
-    let value: unknown;
-    try {
-      value = JSON.parse(json);
-    } catch {
-      note.textContent = 'There is no complete scene in this text. Copy the whole answer.';
-      return;
-    }
-    try {
-      await host.show(understand(value, host.scene));
-      answer.value = '';
-      dialog.close();
-      host.say('Here is the scene from Claude. Change anything you like.');
-    } catch (error) {
-      note.textContent = `This scene does not work: ${error instanceof Error ? error.message : String(error)}. Tell Claude, and paste the new answer.`;
-    }
-  };
-
-  element('#copy-wish').addEventListener('click', async () => {
-    const request = wish.value.trim() || 'Surprise me with a new scene.';
-    const text = [
-      guide,
-      format,
-      `The scene that is open now:\n\n${JSON.stringify(describe(host.scene))}`,
-      `What I want: ${request}`,
-      'Answer with the whole new scene as one JSON code block and nothing else.',
-    ].join('\n\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      note.textContent = 'Copied. Paste it into a chat with Claude, then paste the answer below.';
-    } catch {
-      note.textContent = 'The browser did not allow copying. Click the button once more.';
-    }
-  });
-  answer.addEventListener('input', () => void showAnswer());
-  element('#open-claude').addEventListener('click', () => {
-    note.textContent = '';
-    dialog.showModal();
-  });
-  // A click beside the dialog closes it.
-  dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dialog.close();
-  });
-
-  // The direct way. Only the server on this computer gives out a key.
-
   const run = async (command: { type?: unknown; scene?: unknown }) => {
     if (document.body.dataset.studio !== undefined) throw new Error('The person is just making a picture. Try again later');
     if (command.type === 'show') {
       await host.show(understand(command.scene, host.scene));
-      dialog.close();
       host.say('Claude changed the scene. Undo brings the last one back.');
       return { picture: await host.takePicture() };
     }

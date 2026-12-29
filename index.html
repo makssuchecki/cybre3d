@@ -95,7 +95,6 @@
     </div>
 
     <button id="open-keys" type="button" aria-label="Mouse and keyboard" title="Mouse and keyboard (?)" inert>?</button>
-    <button id="open-claude" type="button" inert>Ask Claude</button>
 
     <div id="console" inert>
       <div id="tabs" class="gel" role="group" aria-label="Tools">
@@ -250,21 +249,6 @@
           </dl>
         </section>
       </div>
-      <form method="dialog"><button>Back to scene</button></form>
-    </dialog>
-
-    <dialog id="claude" class="gel" aria-labelledby="claude-title">
-      <h2 id="claude-title">Ask Claude for a scene</h2>
-      <label for="wish">Describe it</label>
-      <textarea id="wish" rows="3" maxlength="2000" placeholder="A golden ring above black water, with a red moon"></textarea>
-      <button id="copy-wish" type="button">Copy for Claude</button>
-      <label for="answer">Paste the answer here</label>
-      <textarea id="answer" rows="3" spellcheck="false"></textarea>
-      <p id="claude-note" class="lcd" role="status"></p>
-      <p>
-        On a computer Claude can also change the scene directly.
-        <a href="https://github.com/makssuchecki/cybre3d/blob/main/docs/claude.md" target="_blank" rel="noopener noreferrer">How to connect it</a>
-      </p>
       <form method="dialog"><button>Back to scene</button></form>
     </dialog>
 

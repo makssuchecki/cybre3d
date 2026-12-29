@@ -48,8 +48,7 @@ label {
 /* The controls arrive when they work. */
 #console,
 #scenes,
-#open-keys,
-#open-claude {
+#open-keys {
   transition: translate 0.5s ease-out, opacity 0.5s;
 }
 
@@ -57,7 +56,7 @@ label {
   translate: 0 130%;
 }
 
-:is(#scenes, #open-keys, #open-claude)[inert] {
+:is(#scenes, #open-keys)[inert] {
   opacity: 0;
 }
 
@@ -824,9 +823,9 @@ progress::-moz-progress-bar {
   text-decoration: underline;
 }
 
-/* Asking Claude: a quiet word in the corner */
+/* The list of shortcuts: a quiet button in the corner */
 
-:is(#open-keys, #open-claude) {
+#open-keys {
   position: fixed;
   top: calc(20px + env(safe-area-inset-top));
   right: 20px;
@@ -837,16 +836,12 @@ progress::-moz-progress-bar {
   font-size: 10px;
 }
 
-:is(#open-keys, #open-claude):is(:hover, :focus-visible) {
+#open-keys:is(:hover, :focus-visible) {
   background: var(--ink);
 }
 
-:is([data-studio], [data-failed]) :is(#open-keys, #open-claude) {
+:is([data-studio], [data-failed]) #open-keys {
   display: none;
-}
-
-#open-keys {
-  right: 122px;
 }
 
 /* Of no use without a keyboard. */
@@ -1400,19 +1395,6 @@ dialog .lcd:empty {
 
   [data-quiet] #message {
     opacity: 0;
-  }
-
-  /* Only beside the ready scenes, just above them. */
-  #open-claude {
-    top: auto;
-    right: var(--right);
-    bottom: calc(var(--tray-bottom) + var(--tray) + 8px);
-    min-height: 36px;
-    border-radius: 18px;
-  }
-
-  :is(body:not([data-tab='scenes']), [data-selected]) #open-claude {
-    display: none;
   }
 
   #console {
