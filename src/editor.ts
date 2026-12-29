@@ -6,6 +6,8 @@ import {
   BASIC_SHAPES,
   canBeColored,
   dot,
+  FLOOR_SIZES,
+  floorReach,
   isOnFloor,
   isTouching,
   lowestHeight,
@@ -33,6 +35,7 @@ import {
   type Vec3,
 } from './scene';
 import { MAX_MODELS, type Model } from './model';
+import { drawShape, forgetShape, keepShape, readShelf, type OwnShape } from './shelf';
 import { thumbnail } from './thumbnails';
 
 const MATERIAL_NAMES: Record<ObjectMaterial, string> = {
@@ -176,7 +179,6 @@ export function createEditor(host: EditorHost): Editor {
   /** While a picture is being made, the scene waits. */
   const isLocked = () =>
     document.body.dataset.studio !== undefined || document.querySelector('dialog[open]') !== null;
-  const tray = element<HTMLElement>('#objects');
   const overlay = element<SVGSVGElement>('#selection');
   const outlines = document.querySelectorAll<SVGCircleElement>('#selection .outline');
   const stem = element<SVGLineElement>('#selection .stem');
@@ -190,11 +192,13 @@ export function createEditor(host: EditorHost): Editor {
   const colorInput = element<HTMLInputElement>('#color');
   const shapeButtons = new Map<Shape, HTMLButtonElement>();
   const floorButton = element<HTMLButtonElement>('#floor');
+  const smaller = element<HTMLButtonElement>('#smaller');
+  const larger = element<HTMLButtonElement>('#larger');
 
   let selected: SceneObject | undefined;
   /** Where the floor was clicked, while it is selected. */
   let floorSpot: Vec3 | undefined;
-  let trayShape: Shape = 'sphere';
+  let trayShape: Shape | OwnShape = 'sphere';
   let floorMaterial: ObjectMaterial = 'checker'; // the one that comes back with the floor button
 
   const view = (): CameraView => viewFrom(scene.camera, canvas.clientWidth / canvas.clientHeight);
@@ -238,6 +242,8 @@ export function createEditor(host: EditorHost): Editor {
     menu.hidden = !visible;
     document.body.toggleAttribute('data-selected', visible);
     menu.classList.toggle('for-floor', !selected);
+    smaller.title = selected ? 'Smaller (S: scale with the mouse)' : 'Smaller floor';
+    larger.title = selected ? 'Larger' : 'Larger floor, up to the horizon';
     if (!center || !visible) return;
     if (!selected) {
       placeMenu(center.x, center.y, 0, 'cube', scene.floor ?? floorMaterial);
@@ -439,8 +445,39 @@ export function createEditor(host: EditorHost): Editor {
     scene.objects.push(object);
     return object;
   };
+  /** Puts one of the person's own shapes in front of the camera, as it was kept or all in one material. */
+  const createOwn = ({ objects, yaw }: OwnShape, material: ObjectMaterial | undefined): SceneObject | undefined => {
+    if (isFull(objects.length)) return undefined;
+    // A model that the scene already holds is not needed twice.
+    const known = modelsOf(scene.objects);
+    const sameAs = (model: Model) => known.find(({ data }) => data === model.data) ?? model;
+    const group = objects.length > 1 ? freeGroup() : null;
+    const copies = objects.map(
+      (each): SceneObject => ({
+        ...each,
+        group,
+        ...(each.model && { model: sameAs(each.model) }),
+        ...(material && !each.cut && { material, color: null }),
+      }),
+    );
+    if (new Set([...known, ...modelsOf(copies)]).size > MAX_MODELS) {
+      host.say(`There is no room. A scene holds ${MAX_MODELS} different models.`);
+      return undefined;
+    }
+    const main = copies[0]!;
+    turnFamily(remember(copies), main.center, scene.camera.yaw - yaw);
+    const bodies = copies.filter(({ cut }) => !cut);
+    const lowest = Math.min(...(bodies.length > 0 ? bodies : copies).map((each) => each.center[1] - reachDown(each)));
+    for (const each of copies) each.center = add(each.center, [0, -lowest, 0]);
+    settle(copies);
+    slideFamily(copies, main, canvas.clientWidth / 2, canvas.clientHeight * 0.62);
+    scene.objects.push(...copies);
+    return main;
+  };
+  const createFromTray = (material: ObjectMaterial | undefined) =>
+    typeof trayShape === 'string' ? create(trayShape, material ?? 'chrome') : createOwn(trayShape, material);
   /** Moves a new object to where it touches no other and hides behind none, if there is such a place nearby. */
-  const moveToFreeSpot = (object: SceneObject) => {
+  const moveToFreeSpot = (object: SceneObject): boolean => {
     const [x, , z] = object.center;
     const { position } = view();
     const isFree = (spot: Vec3) =>
@@ -460,20 +497,31 @@ export function createEditor(host: EditorHost): Editor {
       for (let step = 0; step < 16; step++) {
         const angle = scene.camera.yaw + (step * Math.PI) / 8;
         const spot: Vec3 = [x + Math.sin(angle) * reach, 0, z + Math.cos(angle) * reach];
-        const isBeyondFloor = scene.floor !== null && Math.max(Math.abs(spot[0]), Math.abs(spot[2])) > 2.5;
+        const isBeyondFloor = scene.floor !== null && Math.max(Math.abs(spot[0]), Math.abs(spot[2])) > floorReach(scene.floorSize) - 0.5;
         const { x: pageX, y: pageY, depth } = toPage(spot);
         const isVisible = depth > 2 && pageX > 160 && pageX < canvas.clientWidth - 160 && pageY < canvas.clientHeight * 0.85;
         if (isBeyondFloor || !isVisible || !isFree(spot)) continue;
         place(object, spot[0], object.center[1], spot[2]);
-        return;
+        return true;
       }
     }
+    return false;
   };
   const setFloor = (floor: ObjectMaterial | null) => {
     if (floor) floorMaterial = floor;
     else floorSpot = undefined;
     scene.floor = floor;
     for (const object of scene.objects) settle(familyOf(object)); // up onto the floor
+    changed();
+  };
+  const resizeFloor = (step: 1 | -1) => {
+    // The next one up or down, also from a size that a file brought along.
+    const reach = floorReach(scene.floorSize);
+    const others = FLOOR_SIZES.filter((size) => (floorReach(size) - reach) * step > 0);
+    const next = step > 0 ? others[0] : others.at(-1);
+    if (next === undefined) return;
+    scene.floorSize = next;
+    host.say(next === 'endless' ? 'The floor goes on to the horizon.' : `A floor of ${next} by ${next} tiles.`);
     changed();
   };
   const duplicate = (object: SceneObject) => {
@@ -512,6 +560,14 @@ export function createEditor(host: EditorHost): Editor {
     if (!(distance > NEAREST_DRAG && distance < FARTHEST_DRAG)) return; // above the horizon, too close or too far
     const point = add(ray.origin, scale(ray.dir, distance));
     place(object, point[0], object.center[1], point[2]);
+  };
+
+  /** The same for an object and all that is joined to it. */
+  const slideFamily = (family: SceneObject[], main: SceneObject, x: number, y: number) => {
+    const before = remember(family);
+    const from = main.center;
+    slideTo(main, x, y);
+    moveFamily(before, add(main.center, scale(from, -1)));
   };
 
   // Moving, turning and scaling with the keyboard, as in Blender
@@ -925,7 +981,7 @@ export function createEditor(host: EditorHost): Editor {
     } else {
       orbit(event, () => {
         if (object) select(object);
-        else if (scene.floor !== null && isOnFloor(ray)) selectFloor(floorPoint(ray));
+        else if (scene.floor !== null && isOnFloor(ray, scene.floorSize)) selectFloor(floorPoint(ray));
         else select(undefined);
       });
     }
@@ -1010,27 +1066,32 @@ export function createEditor(host: EditorHost): Editor {
   };
 
   const trayButtons = new Map<ObjectMaterial, HTMLButtonElement>();
-  const setTrayShape = (shape: Shape) => {
+  const ownButtons = new Map<OwnShape, HTMLButtonElement>();
+  const asKept = element<HTMLButtonElement>('#as-kept');
+  const forget = element<HTMLButtonElement>('#forget');
+  const setTrayShape = (shape: Shape | OwnShape) => {
     trayShape = shape;
-    for (const [each, button] of shapeButtons) button.setAttribute('aria-pressed', String(each === shape));
+    for (const [each, button] of [...shapeButtons, ...ownButtons]) button.setAttribute('aria-pressed', String(each === shape));
+    const own = typeof shape === 'string' ? undefined : shape;
+    asKept.hidden = forget.hidden = !own;
+    delete forget.dataset.sure;
+    if (own) {
+      asKept.title = `${own.name} as you kept it: drag it into the picture`;
+      asKept.setAttribute('aria-label', `Add ${own.name}`);
+      asKept.querySelector('canvas')!.getContext('2d')!.clearRect(0, 0, 96, 96);
+      drawShape(own, asKept.querySelector('canvas')!);
+    }
     for (const [material, button] of trayButtons) {
-      const name = `${MATERIAL_NAMES[material]} ${SHAPE_NAMES[shape]}`;
+      const name = `${MATERIAL_NAMES[material]} ${own ? own.name : SHAPE_NAMES[shape as Shape]}`;
       button.title = `${name}: drag it into the picture`;
       button.setAttribute('aria-label', `Add ${name.toLowerCase()}`);
-      button.querySelector('img')!.src = thumbnail(shape, material);
+      button.querySelector('img')!.src = thumbnail(own ? 'sphere' : (shape as Shape), material);
     }
   };
-  for (const material of MATERIALS) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'lens';
-    const image = document.createElement('img');
-    image.alt = '';
-    image.draggable = false;
-    button.append(image);
-
+  /** A tap on the button adds an object, and dragging takes it into the picture. */
+  const addsObjects = (button: HTMLButtonElement, material: ObjectMaterial | undefined) => {
     const addInMiddle = () => {
-      const object = create(trayShape, material);
+      const object = createFromTray(material);
       if (!object) return;
       select(object);
       changed();
@@ -1046,11 +1107,11 @@ export function createEditor(host: EditorHost): Editor {
           const isSideways = Math.abs(move.clientX - event.clientX) > Math.abs(move.clientY - event.clientY);
           if (!object && move.pointerType === 'touch' && isSideways) return;
           if (!object && !refused) {
-            object = create(trayShape, material);
+            object = createFromTray(material);
             refused = !object;
             select(object);
             if (object) {
-              slideTo(object, move.clientX, move.clientY + 24);
+              slideFamily(familyOf(object), object, move.clientX, move.clientY + 24);
               startTransform('move', object, { x: move.clientX, y: move.clientY }, true);
             }
           }
@@ -1068,9 +1129,20 @@ export function createEditor(host: EditorHost): Editor {
     button.addEventListener('click', (event) => {
       if (event.detail === 0) addInMiddle();
     });
+  };
+  for (const material of MATERIALS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'lens';
+    const image = document.createElement('img');
+    image.alt = '';
+    image.draggable = false;
+    button.append(image);
+    addsObjects(button, material);
     trayButtons.set(material, button);
-    tray.append(button);
+    forget.before(button);
   }
+  addsObjects(asKept, undefined);
   for (const shape of BASIC_SHAPES) {
     const button = document.createElement('button');
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1085,10 +1157,77 @@ export function createEditor(host: EditorHost): Editor {
     button.append(icon);
     button.addEventListener('click', () => setTrayShape(shape));
     shapeButtons.set(shape, button);
-    element('#shapes').append(button);
+    element('#open-draw').before(button);
   }
+
+  // The person's own shapes
+
+  const addOwnButton = (own: OwnShape) => {
+    const button = document.createElement('button');
+    const picture = document.createElement('canvas');
+    picture.width = picture.height = 56;
+    button.type = 'button';
+    button.title = own.name;
+    button.setAttribute('aria-label', own.name);
+    button.append(picture);
+    button.addEventListener('click', () => setTrayShape(own));
+    ownButtons.set(own, button);
+    element('#shapes').append(button);
+    // One at a time, so many of them never hold up the page.
+    setTimeout(() => drawShape(own, picture));
+    return button;
+  };
   setTrayShape(trayShape);
-  floorButton.addEventListener('click', () => setFloor(scene.floor === null ? floorMaterial : null));
+  readShelf().then(
+    (shapes) => shapes.forEach(addOwnButton),
+    (error: unknown) => console.warn('This browser keeps no shapes.', error),
+  );
+
+  const keepDialog = element<HTMLDialogElement>('#keep-shape');
+  const keepName = element<HTMLInputElement>('#shape-name');
+  const keepNote = element<HTMLElement>('#keep-note');
+  const askToKeep = (object: SceneObject) => {
+    keepName.value = object.model && object.group === null ? object.model.name.slice(0, 40) : `Shape ${ownButtons.size + 1}`;
+    keepNote.textContent = '';
+    keepDialog.showModal();
+    if (!matchMedia('(pointer: coarse)').matches) keepName.select();
+  };
+  element('#keep-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = keepName.value.trim();
+    if (!selected || !name) return;
+    try {
+      const own = await keepShape(name, familyOf(selected), scene);
+      const button = addOwnButton(own);
+      setTrayShape(own);
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      keepDialog.close();
+      host.say(`${name} is in your shapes now.`);
+    } catch (error) {
+      console.error(error);
+      const isFullShelf = error instanceof Error && error.message.startsWith('there is only room');
+      keepNote.textContent = isFullShelf ? `${error.message}.` : 'This browser does not let the page keep anything. Is this a private window?';
+    }
+  });
+  forget.addEventListener('click', async () => {
+    if (typeof trayShape === 'string') return;
+    const own = trayShape;
+    // It cannot be undone, so it takes two.
+    if (forget.dataset.sure === undefined) {
+      forget.dataset.sure = '';
+      host.say(`Press it again to remove ${own.name} from your shapes. Your scenes keep it.`);
+      return;
+    }
+    await forgetShape(own.id);
+    ownButtons.get(own)?.remove();
+    ownButtons.delete(own);
+    setTrayShape('sphere');
+    host.say(`${own.name} is gone from your shapes.`);
+  });
+  floorButton.addEventListener('click', () => {
+    setFloor(scene.floor === null ? floorMaterial : null);
+    if (scene.floor) host.say('Click the floor to change its size and what it is made of.');
+  });
 
   const materials = element<HTMLElement>('#object-menu .materials');
   for (const material of MATERIALS) {
@@ -1113,13 +1252,14 @@ export function createEditor(host: EditorHost): Editor {
     materialButtons.set(material, button);
     materials.append(button);
   }
-  element('#smaller').addEventListener('click', () => resize(1 / SIZE_STEP));
-  element('#larger').addEventListener('click', () => resize(SIZE_STEP));
+  smaller.addEventListener('click', () => (selected ? resize(1 / SIZE_STEP) : resizeFloor(-1)));
+  larger.addEventListener('click', () => (selected ? resize(SIZE_STEP) : resizeFloor(1)));
   element('#turn').addEventListener('click', () => selected && turn(selected));
   element('#motion').addEventListener('click', () => selected && nextMotion(selected));
   element('#cut').addEventListener('click', () => selected && toggleCut(selected));
   element('#join').addEventListener('click', () => selected && join(selected));
   element('#duplicate').addEventListener('click', () => selected && duplicate(selected));
+  element('#keep').addEventListener('click', () => selected && askToKeep(selected));
   element('#deselect').addEventListener('click', () => select(undefined));
   colorInput.addEventListener('input', () => {
     if (!selected) return;
@@ -1230,6 +1370,8 @@ export function createEditor(host: EditorHost): Editor {
       toggleCut(selected);
     } else if (event.code === 'KeyJ') {
       join(selected);
+    } else if (event.code === 'KeyK') {
+      askToKeep(selected);
     } else if (event.code === 'KeyM') {
       nextMotion(selected);
     } else if (event.code === 'KeyD' && event.shiftKey) {
@@ -1252,7 +1394,12 @@ export function createEditor(host: EditorHost): Editor {
       }
       const object = create('model', 'gold', model);
       if (!object) return;
-      moveToFreeSpot(object);
+      // Smaller when there is little room.
+      for (const size of [1, 0.75, 0.55]) {
+        object.size = size;
+        place(object, object.center[0], 0, object.center[2]);
+        if (moveToFreeSpot(object)) break;
+      }
       select(object);
       changed();
       host.say(`${model.name}, made of ${(model.corners.length / 9).toLocaleString('en')} triangles.`);

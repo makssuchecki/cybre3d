@@ -1,10 +1,11 @@
 import { decodeModel, encodeModel, MAX_TRIANGLES, type Model } from './model';
+import { modelFromSvg } from './svg';
 
 /** More than this would keep the browser busy for too long. */
 const MAX_INPUT_TRIANGLES = 2_000_000;
 const MAX_NAME = 60;
 
-export const MODEL_FILES = ['.obj', '.stl', '.glb'];
+const MODEL_FILES = ['.obj', '.stl', '.glb', '.svg'];
 export const isModelFile = (name: string) => MODEL_FILES.some((end) => name.toLowerCase().endsWith(end));
 
 /** Collects corners, three numbers each. */
@@ -30,9 +31,11 @@ class Triangles {
   }
 }
 
-/** Reads the shape of a model file, which can come from anybody. Colours and textures are left out. */
+/** Reads the shape of a model or an SVG picture, which can come from anybody. Colours and textures are left out. */
 export async function importModel(file: File): Promise<Model> {
   const end = file.name.toLowerCase().slice(-4);
+  const name = file.name.slice(0, -4).slice(0, MAX_NAME);
+  if (end === '.svg') return modelFromSvg(name, await file.text());
   const bytes = await file.arrayBuffer();
   let positions: Float32Array;
   try {
@@ -47,7 +50,6 @@ export async function importModel(file: File): Promise<Model> {
     throw error;
   }
   if (positions.length === 0) throw new Error('the model has no triangles');
-  const name = file.name.slice(0, -4).slice(0, MAX_NAME);
   return decodeModel(name, encodeModel(simplify(positions)));
 }
 

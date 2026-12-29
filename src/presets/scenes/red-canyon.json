@@ -1,0 +1,97 @@
+{
+  "format": "cybre3d-scene",
+  "version": 1,
+  "name": "Red canyon",
+  "sky": "day",
+  "land": "canyon",
+  "mountains": {
+    "seed": 12
+  },
+  "clouds": true,
+  "floor": null,
+  "camera": {
+    "target": [
+      0,
+      1.5,
+      0
+    ],
+    "yaw": -0.2,
+    "pitch": 0.07,
+    "distance": 9.5
+  },
+  "motion": {
+    "camera": "still",
+    "seconds": 6
+  },
+  "objects": [
+    {
+      "shape": "cube",
+      "material": "checker",
+      "center": [
+        0,
+        0.65,
+        0
+      ],
+      "size": 0.9,
+      "angle": 0.6
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [
+        0,
+        2.55,
+        0
+      ],
+      "size": 0.95,
+      "angle": 0,
+      "motion": "float"
+    },
+    {
+      "shape": "cylinder",
+      "material": "glass",
+      "center": [
+        -2.7,
+        0.44999999999999996,
+        0.6
+      ],
+      "size": 0.7,
+      "angle": 0
+    },
+    {
+      "shape": "ring",
+      "material": "red",
+      "center": [
+        2.9,
+        0.8500000000000001,
+        -0.4
+      ],
+      "size": 1.1,
+      "angle": 0.9,
+      "tilt": 1.571,
+      "motion": "spin"
+    },
+    {
+      "shape": "sphere",
+      "material": "wood",
+      "center": [
+        1.7,
+        0.2,
+        2.3
+      ],
+      "size": 0.45,
+      "angle": 0
+    },
+    {
+      "shape": "pyramid",
+      "material": "gold",
+      "center": [
+        -1.6,
+        0.25,
+        2.5
+      ],
+      "size": 0.5,
+      "angle": 0.3
+    }
+  ]
+}

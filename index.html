@@ -67,6 +67,9 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h11v11H8zM5 15V5h10" /></svg>
         </button>
         <label class="knob" title="Colour"><input id="color" type="color" aria-label="Colour" /></label>
+        <button id="keep" class="knob" type="button" aria-label="Keep in my shapes" title="Keep in my shapes, for other scenes (K)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.700 6 6.300.700-4.700 4.300 1.300 6.500L12 17.200 6.400 20.500l1.300-6.500L3 9.700 9.300 9z" /></svg>
+        </button>
         <button id="remove" class="knob" type="button" aria-label="Remove" title="Remove (X)">×</button>
         <button id="deselect" type="button">Done</button>
       </div>
@@ -80,7 +83,7 @@
           <button id="reset-view" type="button" hidden>Reset<span class="wide"> view</span></button>
           <button id="play" type="button" aria-pressed="false" title="Play or pause (Space)" hidden>Play</button>
           <button id="undo" type="button" disabled>Undo</button>
-          <label title="Open a scene, or add a 3D model: OBJ, STL or GLB">Open<input id="open-scene" class="file" type="file" accept=".json,.obj,.stl,.glb,application/json" /></label>
+          <label title="Open a scene, or add a shape: OBJ, STL, GLB or SVG">Open<input id="open-scene" class="file" type="file" accept=".json,.obj,.stl,.glb,.svg,application/json" /></label>
           <button id="save-scene" type="button">Save</button>
           <button id="share" type="button">Share</button>
         </div>
@@ -91,6 +94,7 @@
       </nav>
     </div>
 
+    <button id="open-keys" type="button" aria-label="Mouse and keyboard" title="Mouse and keyboard (?)" inert>?</button>
     <button id="open-claude" type="button" inert>Ask Claude</button>
 
     <div id="console" inert>
@@ -105,8 +109,14 @@
       </div>
       <div id="deck" class="gel">
         <div id="shapes" role="group" aria-label="Shape of new objects">
+          <button id="open-draw" type="button" aria-label="Draw a shape, or open one" title="Draw a shape, or open one">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4" /></svg>
+          </button>
         </div>
-        <div id="objects" class="wells" role="group" aria-label="Objects"></div>
+        <div id="objects" class="wells" role="group" aria-label="Objects">
+          <button id="as-kept" class="lens" type="button" hidden><canvas width="96" height="96"></canvas></button>
+          <button id="forget" class="knob" type="button" aria-label="Remove from my shapes" title="Remove from my shapes" hidden>×</button>
+        </div>
         <button id="floor" class="lens" type="button" title="Floor on or off">
           <svg viewBox="0 0 48 48" aria-hidden="true">
             <path class="tile" d="M0 0h48v48H0z" />
@@ -152,6 +162,94 @@
         <a href="https://github.com/makssuchecki/cybre3d/tree/main/community" target="_blank" rel="noopener noreferrer">How it works</a>
       </p>
       <p id="community-note" class="lcd" role="status"></p>
+      <form method="dialog"><button>Back to scene</button></form>
+    </dialog>
+
+    <dialog id="draw" class="gel" aria-labelledby="draw-title">
+      <h2 id="draw-title">Draw a shape</h2>
+      <svg id="pad" viewBox="0 0 400 400" role="img" aria-label="Drawing area">
+        <path class="grid" d="M50 0v400M100 0v400M150 0v400M200 0v400M250 0v400M300 0v400M350 0v400M0 50h400M0 100h400M0 150h400M0 200h400M0 250h400M0 300h400M0 350h400" />
+        <path class="middle" d="M200 0v400" />
+        <path class="filled" />
+        <path class="live" />
+      </svg>
+      <p id="draw-note" class="lcd" role="status"></p>
+      <div class="options">
+        <div id="draw-edges" class="choice" role="group" aria-label="Edges">
+          <button type="button" value="smooth">Smooth</button>
+          <button type="button" value="straight">Straight</button>
+        </div>
+        <div id="draw-thickness" class="choice" role="group" aria-label="Thickness">
+          <button type="button" value="thin">Thin</button>
+          <button type="button" value="medium">Medium</button>
+          <button type="button" value="thick">Thick</button>
+        </div>
+        <label><input id="mirror" type="checkbox" /> Mirror the other half</label>
+        <button id="draw-undo" type="button">Undo line</button>
+      </div>
+      <p>
+        <label class="link">Or open a file<input id="open-shape" class="file" type="file" accept=".obj,.stl,.glb,.svg" /></label>:
+        SVG, OBJ, STL or GLB
+      </p>
+      <div class="row">
+        <form method="dialog"><button>Back to scene</button></form>
+        <button id="draw-done" type="button">Add to scene</button>
+      </div>
+    </dialog>
+
+    <dialog id="keep-shape" class="gel" aria-labelledby="keep-title">
+      <h2 id="keep-title">Keep in my shapes</h2>
+      <form id="keep-form">
+        <label>Name<input id="shape-name" maxlength="40" required autocomplete="off" /></label>
+        <button>Keep it</button>
+      </form>
+      <p>You will find it beside the other shapes, in every scene. It stays in this browser only.</p>
+      <p id="keep-note" class="lcd" role="status"></p>
+      <form method="dialog"><button>Back to scene</button></form>
+    </dialog>
+
+    <dialog id="keys" class="gel" aria-labelledby="keys-title">
+      <h2 id="keys-title">Mouse and keyboard</h2>
+      <div class="columns">
+        <section>
+          <h3>Look around</h3>
+          <dl>
+            <div><dt>Turn</dt><dd>Hold the wheel, or drag the sky</dd></div>
+            <div><dt>Travel</dt><dd>Shift and the wheel, or the right button</dd></div>
+            <div><dt>Zoom</dt><dd>Turn the wheel</dd></div>
+            <div><dt>Fly</dt><dd>W A S D</dd></div>
+            <div><dt>Front, side, top</dt><dd>1, 3, 7 on the number pad</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>The selected object</h3>
+          <dl>
+            <div><dt>Move, turn, scale</dt><dd>G, R, S</dd></div>
+            <div><dt>Keep to one axis</dt><dd>X, Y or Z meanwhile</dd></div>
+            <div><dt>Keep off one axis</dt><dd>Shift and X, Y or Z meanwhile</dd></div>
+            <div><dt>Exact amount</dt><dd>Type a number meanwhile</dd></div>
+            <div><dt>Place, or cancel</dt><dd>Click, or Esc</dd></div>
+            <div><dt>Nudge</dt><dd>Arrow keys</dd></div>
+            <div><dt>Look at it</dt><dd>F</dd></div>
+            <div><dt>Copy</dt><dd>Shift + D</dd></div>
+            <div><dt>Change its motion</dt><dd>M</dd></div>
+            <div><dt>Cut a hole</dt><dd>C</dd></div>
+            <div><dt>Join, or take apart</dt><dd>J</dd></div>
+            <div><dt>Keep in my shapes</dt><dd>K</dd></div>
+            <div><dt>Remove</dt><dd>X</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Everything else</h3>
+          <dl>
+            <div><dt>Brush for the land</dt><dd>B</dd></div>
+            <div><dt>Smaller, larger brush</dt><dd>[ and ]</dd></div>
+            <div><dt>Play or pause</dt><dd>Space</dd></div>
+            <div><dt>Undo</dt><dd>Ctrl + Z</dd></div>
+            <div><dt>This list</dt><dd>?</dd></div>
+          </dl>
+        </section>
+      </div>
       <form method="dialog"><button>Back to scene</button></form>
     </dialog>
 

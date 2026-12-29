@@ -75,10 +75,18 @@ export const isDry = (land: Land): boolean => LANDS.indexOf(land) > LANDS.indexO
 /** Where the mountains come from: a random seed, a picture as a data URL, or nowhere, for flat land or open sea. */
 export type Mountains = { seed: number } | { picture: string } | null;
 
+/** The side of the floor in tiles. Even, so its edge never cuts a tile. */
+export type FloorSize = number | 'endless';
+export const FLOOR_SIZES: readonly FloorSize[] = [2, 4, 6, 10, 16, 26, 40, 80, 'endless'];
+export const USUAL_FLOOR = 6;
+/** From its middle to its edge. An endless one ends too far away to see. */
+export const floorReach = (size: FloorSize): number => (size === 'endless' ? 1e5 : size / 2);
+
 export interface Scene {
   camera: Camera;
   /** What the floor is made of, or null for open water. */
   floor: ObjectMaterial | null;
+  floorSize: FloorSize;
   objects: SceneObject[];
   sky: Mood;
   land: Land;
@@ -105,7 +113,10 @@ export interface Ray {
 }
 
 export const MAX_OBJECTS = 32; // matches the array in trace.wgsl
-export const SCENE_BYTES = 64 + MAX_OBJECTS * 64;
+/** Values before the first object, and values of every object. */
+const HEADER = 20;
+const OBJECT = 16;
+export const SCENE_BYTES = 4 * (HEADER + MAX_OBJECTS * OBJECT);
 /** Objects that can cut or join one object. One less than MAX_OTHERS in trace.wgsl. */
 const MAX_OTHERS = 8;
 /** Length of the points of a bar, compared to its thickness. The same as in trace.wgsl. */
@@ -115,8 +126,7 @@ const RING_RADIUS = 0.72;
 /** Objects stay this far above the floor, so the surfaces of glass and floor never coincide. */
 export const FLOOR_GAP = 0.01;
 
-/** Half the side of the floor. The same as FLOOR in trace.wgsl, as are the two values below. */
-const FLOOR_REACH = 3;
+/** The same as in trace.wgsl, as is the value below. */
 export const WATER_LEVEL = -0.25;
 const NO_FLOOR = 255;
 /** Place in the MATERIALS array of trace.wgsl. */
@@ -346,7 +356,9 @@ function insideAlong(ray: Ray, object: SceneObject): (distance: number) => boole
 }
 
 /** The object at the end of a ray. In a hole, that is the one that cuts it. */
-export function pickObject(ray: Ray, objects: readonly SceneObject[]): SceneObject | undefined {
+export const pickObject = (ray: Ray, objects: readonly SceneObject[]): SceneObject | undefined => findNearest(ray, objects)?.object;
+
+export function findNearest(ray: Ray, objects: readonly SceneObject[]): { object: SceneObject; distance: number } | undefined {
   let nearest = Infinity;
   let picked: SceneObject | undefined;
   const busy = new Set<SceneObject>();
@@ -384,14 +396,14 @@ export function pickObject(ray: Ray, objects: readonly SceneObject[]): SceneObje
       picked = object;
     }
   }
-  return picked;
+  return picked && { object: picked, distance: nearest };
 }
 
 /** Whether the ray comes down on the floor. */
-export function isOnFloor(ray: Ray): boolean {
+export function isOnFloor(ray: Ray, size: FloorSize): boolean {
   const distance = -ray.origin[1] / ray.dir[1];
   const [x, , z] = add(ray.origin, scale(ray.dir, distance));
-  return distance > 0 && Math.abs(x) < FLOOR_REACH && Math.abs(z) < FLOOR_REACH;
+  return distance > 0 && Math.max(Math.abs(x), Math.abs(z)) < floorReach(size);
 }
 
 /** For unpack4x8unorm: red in the lowest byte, and a full highest byte so that black is not 0. */
@@ -406,12 +418,12 @@ export const modelsOf = (objects: readonly SceneObject[]): Model[] => [
 ];
 
 /** The parts of a scene that packScene needs. */
-export type SceneToDraw = Pick<Scene, 'objects' | 'floor' | 'land' | 'clouds'>;
+export type SceneToDraw = Pick<Scene, 'objects' | 'floor' | 'floorSize' | 'land' | 'clouds'>;
 
 /** The layout of the Scene struct in trace.wgsl. placeOf tells where a model starts in the buffer of models. */
 export function packScene(
   view: CameraView,
-  { objects, floor, land, clouds }: SceneToDraw,
+  { objects, floor, floorSize, land, clouds }: SceneToDraw,
   placeOf: (model: Model) => number,
 ): ArrayBuffer {
   const buffer = new ArrayBuffer(SCENE_BYTES);
@@ -436,9 +448,10 @@ export function packScene(
   integers[11] = LANDS.indexOf(land);
   floats.set(view.forward, 12);
   integers[15] = Number(clouds);
+  floats[16] = floorReach(floorSize);
   packed.forEach((object, i) => {
     const { center, size, angle, tilt, halfLength, shape, material, color, model, group } = object;
-    const at = 16 + i * 16;
+    const at = HEADER + i * OBJECT;
     floats.set([...center, size, Math.cos(angle), Math.sin(angle), Math.cos(tilt), Math.sin(tilt)], at);
     floats[at + 8] = model ? placeOf(model) : halfLength;
     integers[at + 9] = SHAPES.indexOf(shape);
@@ -457,6 +470,6 @@ export function packScene(
 /** Whether any object in a packed scene is cut or joined. */
 export function hasPartners(packed: ArrayBuffer): boolean {
   const integers = new Uint32Array(packed);
-  for (let at = 16; at < integers.length; at += 16) if (integers[at + 12]! | integers[at + 13]!) return true;
+  for (let at = HEADER; at < integers.length; at += OBJECT) if (integers[at + 12]! | integers[at + 13]!) return true;
   return false;
 }

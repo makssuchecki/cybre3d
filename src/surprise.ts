@@ -1,4 +1,4 @@
-import { FLOOR_GAP, LANDS, reachDown, type ObjectMaterial, type Scene, type SceneObject, type Shape } from './scene';
+import { FLOOR_GAP, LANDS, reachDown, type FloorSize, type ObjectMaterial, type Scene, type SceneObject, type Shape } from './scene';
 import { SKIES, SKY_IDS } from './skies';
 
 const between = (low: number, high: number) => low + Math.random() * (high - low);
@@ -9,6 +9,7 @@ const HERO_MATERIALS: ObjectMaterial[] = ['chrome', 'chrome', 'gold', 'glass', '
 const EXTRAS: Shape[] = ['sphere', 'sphere', 'cube', 'cone', 'cylinder', 'pyramid', 'gem', 'ring'];
 const EXTRA_MATERIALS: ObjectMaterial[] = ['red', 'red', 'chrome', 'gold', 'glass', 'checker', 'marble', 'wood', 'lava'];
 const FLOORS: (ObjectMaterial | null)[] = ['checker', 'checker', 'checker', 'marble', 'wood', null];
+const FLOOR_SIZES: FloorSize[] = [6, 6, 6, 10, 16, 'endless'];
 const COLORS = ['#ff291a', '#ffb01f', '#19c8b9', '#2f5dff', '#a259ff', '#f4f4f8', '#ff6fb5', '#8fd14f'];
 
 /** A random scene that still looks composed: one large object, smaller ones around it, a matching sky. */
@@ -50,6 +51,7 @@ export function surprise(): Scene {
   return {
     camera: { target: [0, between(0.9, 1.3), 0], yaw: between(-0.5, 0.5), pitch: between(0.06, 0.3), distance: between(6.5, 8.5) },
     floor,
+    floorSize: oneOf(FLOOR_SIZES),
     objects,
     sky: SKIES[oneOf(SKY_IDS)].sky,
     land: oneOf(LANDS),

@@ -2,6 +2,7 @@ import '@fontsource/michroma';
 import { createBrush } from './brush';
 import { createClaude } from './claude';
 import { createCommunity } from './community';
+import { createDrawing } from './draw';
 import { createEditor } from './editor';
 import { parseScene, writeScene } from './format';
 import { createHistory } from './history';
@@ -96,8 +97,12 @@ async function start() {
       document.body.toggleAttribute('data-playing', isPlaying);
       playButton.textContent = isPlaying ? 'Pause' : 'Play';
     },
-    onPreparing: (isPreparing) =>
-      say(isPreparing ? 'Preparing this scene. The first time takes a few seconds.' : 'Ready.'),
+    onPreparing: (isBusy) => {
+      isPreparing = false;
+      say(isBusy ? 'Preparing this scene. The first time takes a few seconds.' : waitingText || 'Ready.');
+      waitingText = '';
+      isPreparing = isBusy;
+    },
     onFailed: (error) => {
       console.error(error);
       say('This graphics card cannot show everything in this scene.');
@@ -131,8 +136,13 @@ async function start() {
   });
 
   let quietTimer = 0;
+  /** What the scene needs is still on its way, so changes do not show yet. */
+  let isPreparing = false;
+  /** Said meanwhile. Shown once more when it is ready. */
+  let waitingText = '';
   const say = (text: string) => {
-    message.textContent = text;
+    if (isPreparing) waitingText = text;
+    message.textContent = isPreparing ? `${text.replace(/\.?$/, '.')} One moment, the first time takes a few seconds.` : text;
     // A small screen shows it only for a while.
     delete document.body.dataset.quiet;
     clearTimeout(quietTimer);
@@ -371,7 +381,33 @@ async function start() {
   };
   const cannotOpen = (file: File, error: unknown) =>
     say(`Could not open ${file.name}: ${error instanceof Error ? error.message : String(error)}.`);
+  // iPhones know few of these kinds of files and would refuse to pick the others.
+  if (matchMedia('(pointer: coarse)').matches) {
+    for (const input of document.querySelectorAll('#open-scene, #open-shape')) input.removeAttribute('accept');
+  }
   onFile('#open-scene', openFile, cannotOpen);
+
+  const drawing = createDrawing((model) => {
+    editor.addModel(model);
+    say(
+      matchMedia('(pointer: coarse)').matches
+        ? 'Here it is. Swipe its tools to the star to keep it for other scenes.'
+        : 'Here it is. The star keeps it in your shapes, for other scenes.',
+    );
+  });
+  element('#open-draw').addEventListener('click', () => {
+    editor.deselect();
+    drawing.open();
+  });
+  onFile(
+    '#open-shape',
+    async (file) => {
+      drawing.close();
+      if (!isModelFile(file.name)) throw new Error('it is not an SVG, OBJ, STL or GLB file');
+      await openFile(file);
+    },
+    cannotOpen,
+  );
 
   // Files can also be dropped anywhere on the page.
   addEventListener('dragover', (event) => event.preventDefault());
@@ -476,6 +512,7 @@ async function start() {
     if (event.key === 'Escape') showLands(false);
     // On a button the space bar presses that button.
     if (document.querySelector('dialog[open]')) return;
+    if (event.key === '?' && !inStudio) keys.showModal();
     if (event.key === ' ' && !inStudio && !playButton.hidden && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       playButton.click();
@@ -484,6 +521,12 @@ async function start() {
       event.preventDefault();
       history.undo();
     }
+  });
+
+  const keys = element<HTMLDialogElement>('#keys');
+  element('#open-keys').addEventListener('click', () => keys.showModal());
+  keys.addEventListener('click', (event) => {
+    if (event.target === keys) keys.close(); // a click beside it
   });
 
   viewer.setSky(scene.sky, false);

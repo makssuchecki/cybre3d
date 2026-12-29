@@ -26,6 +26,7 @@ CYBRE3D keeps scenes and skies in JSON. Every file has a `format` and a `version
 |---|---|
 | `camera` | Looks at `target` from `distance` away. `yaw` turns around it, `pitch` goes up. |
 | `floor` | A material, or `null` for open water. |
+| `floorSize` | The side of the floor in tiles, an even number from 2 to 200, or `"endless"` for one up to the horizon. 6 when left out. |
 | `objects` | Up to 32, see below. |
 | `sky` | The name of a sky in [`src/presets/skies`](../src/presets/skies), or all of its values. Saved scenes always hold the values. |
 | `land` | What the land is: `mountains` or `islands` in the sea, or `hills`, `dunes`, `canyon`, `craters` or `ice` up to the horizon. `mountains` when left out. |
@@ -56,7 +57,7 @@ The scenes in [`src/presets/scenes`](../src/presets/scenes) also have a `name`, 
 
 ### Models
 
-`data` is base64 of little-endian numbers: the count of vertices and the count of triangles (32 bits each), then x, y and z of every vertex, then three vertices for every triangle (16 bits each). A position of 0 means -1 and 65534 means 1, so the longest side of a model fills the whole range. A model has at most 20,000 triangles. CYBRE3D makes this from OBJ, STL and GLB files when you open them. It keeps only the shape, without colours and textures.
+`data` is base64 of little-endian numbers: the count of vertices and the count of triangles (32 bits each), then x, y and z of every vertex, then three vertices for every triangle (16 bits each). A position of 0 means -1 and 65534 means 1, so the longest side of a model fills the whole range. A model has at most 20,000 triangles. CYBRE3D makes this from OBJ, STL, GLB and SVG files when you open them, and from shapes that you draw. It keeps only the shape, without colours and textures. The filled areas of an SVG become a solid. Lines, text and pictures in it are left out.
 
 ## Sky
 

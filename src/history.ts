@@ -18,6 +18,7 @@ const isSame = (a: Scene, b: Scene) =>
   a.clouds === b.clouds &&
   a.sky === b.sky &&
   a.floor === b.floor &&
+  a.floorSize === b.floorSize &&
   a.look === b.look &&
   JSON.stringify([a.objects, a.motion]) === JSON.stringify([b.objects, b.motion]);
 

@@ -48,6 +48,7 @@ label {
 /* The controls arrive when they work. */
 #console,
 #scenes,
+#open-keys,
 #open-claude {
   transition: translate 0.5s ease-out, opacity 0.5s;
 }
@@ -56,7 +57,7 @@ label {
   translate: 0 130%;
 }
 
-:is(#scenes, #open-claude)[inert] {
+:is(#scenes, #open-keys, #open-claude)[inert] {
   opacity: 0;
 }
 
@@ -67,6 +68,14 @@ label {
 /* While something moves the picture is small. Big square pixels are honest about it. */
 #view.moving {
   image-rendering: pixelated;
+}
+
+/* Everything fits next to each other on a laptop. */
+@media (min-width: 901px) and (max-width: 1500px) {
+  #deck .lens {
+    width: 51px;
+    height: 51px;
+  }
 }
 
 /* Moulded plastic: ribs inside, light from above, a dark lower edge. */
@@ -192,6 +201,11 @@ label:focus-within {
   outline-offset: 2px;
 }
 
+/* The field inside has its own ring. */
+label:has(> input:not([type])):focus-within {
+  outline: none;
+}
+
 /* Name plate, with the ready scenes below it */
 
 #top {
@@ -314,7 +328,9 @@ button:disabled,
 #shapes {
   display: grid;
   flex: none;
-  grid-template-columns: repeat(4, 28px);
+  grid-template-rows: repeat(2, 28px);
+  grid-auto-columns: 28px;
+  grid-auto-flow: column;
   align-content: center;
   gap: 2px;
 }
@@ -323,6 +339,34 @@ button:disabled,
   height: 28px;
   padding: 4px;
   border-radius: 9px;
+}
+
+#shapes canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#shapes button[aria-pressed='true'] canvas {
+  filter: invert(1) sepia(0.3);
+}
+
+.lens canvas {
+  position: absolute;
+  inset: 9px;
+  width: calc(100% - 18px);
+  height: calc(100% - 18px);
+  pointer-events: none;
+}
+
+#forget {
+  flex: none;
+  align-self: center;
+}
+
+#forget[data-sure] {
+  background: var(--ink);
+  color: var(--light);
 }
 
 #shapes button[aria-pressed='true'] {
@@ -782,7 +826,7 @@ progress::-moz-progress-bar {
 
 /* Asking Claude: a quiet word in the corner */
 
-#open-claude {
+:is(#open-keys, #open-claude) {
   position: fixed;
   top: calc(20px + env(safe-area-inset-top));
   right: 20px;
@@ -793,12 +837,23 @@ progress::-moz-progress-bar {
   font-size: 10px;
 }
 
-:is(#open-claude:hover, #open-claude:focus-visible) {
+:is(#open-keys, #open-claude):is(:hover, :focus-visible) {
   background: var(--ink);
 }
 
-:is([data-studio], [data-failed]) #open-claude {
+:is([data-studio], [data-failed]) :is(#open-keys, #open-claude) {
   display: none;
+}
+
+#open-keys {
+  right: 122px;
+}
+
+/* Of no use without a keyboard. */
+@media (pointer: coarse), (max-width: 900px), (max-height: 500px) {
+  #open-keys {
+    display: none;
+  }
 }
 
 dialog {
@@ -875,6 +930,150 @@ dialog .lcd {
 
 dialog .lcd:empty {
   display: none;
+}
+
+#keys {
+  width: min(960px, 100% - 24px);
+}
+
+#keys .columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px 32px;
+}
+
+#keys h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+#keys dl {
+  margin: 0;
+  font-size: 11px;
+}
+
+#keys dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 0;
+  border-top: 1px solid rgb(32 37 26 / 0.25);
+}
+
+#keys dd {
+  margin: 0;
+  text-align: right;
+}
+
+/* Drawing a shape, and keeping it */
+
+#draw {
+  width: min(460px, 100% - 24px);
+}
+
+#pad {
+  justify-self: center;
+  width: min(100%, 100dvh - 400px);
+  min-width: 200px;
+  border-radius: 12px;
+  background: var(--shine);
+  box-shadow: inset 0 2px 5px rgb(32 37 26 / 0.6);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+#pad path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+#pad :is(.grid, .middle) {
+  stroke: var(--body);
+  stroke-width: 1;
+}
+
+#pad .middle {
+  display: none;
+  stroke: var(--deep);
+  stroke-width: 3;
+  stroke-dasharray: 8 8;
+}
+
+#pad.mirrored .middle {
+  display: inline;
+}
+
+#pad .filled {
+  fill: var(--deep);
+  fill-rule: evenodd;
+}
+
+#draw .options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+#draw :is(#draw-edges, #draw-thickness) {
+  grid-column: 1 / -1;
+}
+
+#draw-thickness {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+#draw .choice button {
+  justify-self: stretch;
+  padding: 7px 4px 9px;
+  border-radius: 14px;
+  background: linear-gradient(var(--shine), var(--body) 70%);
+  color: inherit;
+}
+
+#draw .choice button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--light);
+}
+
+#draw .options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#mirror {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  box-shadow: none;
+  accent-color: var(--ink);
+}
+
+#draw .link {
+  position: relative;
+  text-decoration: underline;
+}
+
+#draw .row {
+  display: flex;
+  justify-content: space-between;
+}
+
+#keep-form {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+
+#keep-form label {
+  flex: 1;
+  display: grid;
+  gap: 6px;
 }
 
 /* The gallery of scenes from other people */
@@ -1072,8 +1271,8 @@ dialog .lcd:empty {
   justify-items: center;
 }
 
-/* The floor has one size. */
-.for-floor :is(#smaller, #larger, #turn, #motion, #cut, #join, #duplicate, label) {
+/* The floor only has a size and a material. */
+.for-floor :is(#turn, #motion, #cut, #join, #duplicate, #keep, label) {
   display: none;
 }
 
@@ -1278,7 +1477,8 @@ dialog .lcd:empty {
   }
 
   #shapes {
-    grid-template-columns: repeat(4, 32px);
+    grid-template-rows: repeat(2, 32px);
+    grid-auto-columns: 32px;
   }
 
   #shapes button {
@@ -1413,7 +1613,7 @@ dialog .lcd:empty {
   }
 
   /* The row does not fit, so what is needed most comes first. */
-  :is(#motion, #cut, #join) {
+  :is(#motion, #cut, #join, #keep) {
     order: 1;
   }
 
@@ -1472,7 +1672,7 @@ dialog .lcd:empty {
   }
 
   #shapes {
-    grid-template-columns: repeat(8, 32px);
+    grid-template-rows: 32px;
   }
 
   #scenes :is(button, .tile) {

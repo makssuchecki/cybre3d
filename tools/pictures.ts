@@ -57,6 +57,7 @@ for (const shape of BASIC_SHAPES) {
     const scene: Scene = {
       camera: { target: [0, 0.5, 0], yaw: 0, pitch: isRound || isBar ? 0.2 : 0.42, distance: isRound ? 1.62 : isBar ? 1.9 : shape === 'cube' ? 2.35 : 2 },
       floor: 'checker',
+      floorSize: 6,
       objects: [{ shape, material, center: [0, 0.51, 0], size: isBar ? 0.15 : 0.5, angle: isRound || isBar ? 0 : 0.6, tilt: isBar ? 0.8 : 0, halfLength: 0.62, color: null, motion: 'still', cut: false, group: null }],
       sky: SKIES.day.sky,
       land: 'mountains',
@@ -98,6 +99,7 @@ for (const land of LANDS) {
   const scene: Scene = {
     camera: { target: [0, 3, -20], yaw: 0, pitch: 0.12, distance: 18 },
     floor: null,
+    floorSize: 6,
     objects: [],
     sky: SKIES.day.sky,
     land,

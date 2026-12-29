@@ -1,0 +1,112 @@
+{
+  "format": "cybre3d-scene",
+  "version": 1,
+  "name": "Ice crown",
+  "sky": "dream",
+  "land": "ice",
+  "mountains": {
+    "seed": 6
+  },
+  "clouds": true,
+  "floor": "marble",
+  "camera": {
+    "target": [
+      0,
+      1.5,
+      0
+    ],
+    "yaw": 0.22,
+    "pitch": 0.1,
+    "distance": 9.2
+  },
+  "motion": {
+    "camera": "still",
+    "seconds": 6
+  },
+  "objects": [
+    {
+      "shape": "gem",
+      "material": "gold",
+      "center": [
+        0.72,
+        1.05,
+        1.973
+      ],
+      "size": 0.9,
+      "angle": 0.35,
+      "motion": "circle"
+    },
+    {
+      "shape": "gem",
+      "material": "glass",
+      "center": [
+        2.068,
+        1.05,
+        0.363
+      ],
+      "size": 0.72,
+      "angle": 1.397,
+      "motion": "circle"
+    },
+    {
+      "shape": "gem",
+      "material": "gold",
+      "center": [
+        1.348,
+        1.05,
+        -1.61
+      ],
+      "size": 0.9,
+      "angle": 2.444,
+      "motion": "circle"
+    },
+    {
+      "shape": "gem",
+      "material": "glass",
+      "center": [
+        -0.72,
+        1.05,
+        -1.973
+      ],
+      "size": 0.72,
+      "angle": 3.492,
+      "motion": "circle"
+    },
+    {
+      "shape": "gem",
+      "material": "gold",
+      "center": [
+        -2.068,
+        1.05,
+        -0.363
+      ],
+      "size": 0.9,
+      "angle": 4.539,
+      "motion": "circle"
+    },
+    {
+      "shape": "gem",
+      "material": "glass",
+      "center": [
+        -1.348,
+        1.05,
+        1.61
+      ],
+      "size": 0.72,
+      "angle": 5.586,
+      "motion": "circle"
+    },
+    {
+      "shape": "sphere",
+      "material": "chrome",
+      "center": [
+        0,
+        1.3,
+        0
+      ],
+      "size": 1.05,
+      "angle": 0,
+      "color": "#ff9ad5"
+    }
+  ]
+}

@@ -62,6 +62,7 @@ struct Scene {
   land: u32,
   forward: vec3f,
   clouds: u32, // 1 when there are some
+  floorReach: f32, // from the middle of the floor to its edge
   objects: array<SceneObject, 32>,
 }
 
@@ -161,10 +162,6 @@ const MODEL_STACK = 32;
 const MAX_OTHERS = 9u; // 8 objects that cut or join one object, and itself. The same as in scene.ts.
 const RING_RADIUS = 0.72; // of the middle of the tube, compared to the whole. The same as in scene.ts.
 const BAR_POINT = 1.3; // length of the points of a bar, compared to its thickness. The same as in scene.ts.
-
-// The floor: a slab that stands in the water, with its top at y = 0.
-const FLOOR_CENTER = vec3f(0.0, -0.5, 0.0);
-const FLOOR_HALF_SIZE = vec3f(3.0, 0.5, 3.0);
 
 const TERRAIN_CORNER = vec2f(-40.0, -92.0); // x and z of the first corner, the same as in terrain.ts
 const TERRAIN_SIZE = 80.0;
@@ -656,6 +653,11 @@ fn isCloser(t: f32, hit: Hit) -> bool {
   return t > 0.0 && (hit.distance < 0.0 || t < hit.distance);
 }
 
+// The floor: a slab that stands in the water, with its top at y = 0.
+fn hitFloor(origin: vec3f, dir: vec3f) -> vec4f {
+  return hitBox(origin + vec3f(0.0, 0.5, 0.0), dir, vec3f(scene.floorReach, 0.5, scene.floorReach));
+}
+
 fn findHit(origin: vec3f, dir: vec3f) -> Hit {
   // Mountains and islands stand in the sea. Other land goes on to the horizon.
   let ground = select(TERRAIN_MATERIAL, WATER_MATERIAL, scene.land <= ISLANDS);
@@ -665,7 +667,7 @@ fn findHit(origin: vec3f, dir: vec3f) -> Hit {
     if (isCloser(found.w, hit)) { hit = Hit(found.w, found.xyz, scene.objects[i].material, i32(i)); }
   }
   if (scene.floorMaterial != NO_FLOOR) {
-    let board = hitBox(origin - FLOOR_CENTER, dir, FLOOR_HALF_SIZE);
+    let board = hitFloor(origin, dir);
     if (isCloser(board.w, hit)) { hit = Hit(board.w, board.xyz, scene.floorMaterial, NO_OBJECT); }
   }
   let terrain = hitTerrain(origin, dir, select(1e9, hit.distance, hit.distance > 0.0));
@@ -688,7 +690,7 @@ fn directLight(origin: vec3f, sun: vec3f) -> f32 {
     if (hitVisible(origin, sun, i).w > 0.0) { light *= shadowOf(scene.objects[i].material); }
     if (light == 0.0) { return 0.0; }
   }
-  if (scene.floorMaterial != NO_FLOOR && hitBox(origin - FLOOR_CENTER, sun, FLOOR_HALF_SIZE).w > 0.0) {
+  if (scene.floorMaterial != NO_FLOOR && hitFloor(origin, sun).w > 0.0) {
     light *= shadowOf(scene.floorMaterial);
   }
   if (light > 0.0 && hitTerrain(origin, sun, 1e9) >= 0.0) { light = 0.0; }
@@ -1068,6 +1070,10 @@ fn trace(cameraOrigin: vec3f, cameraDir: vec3f) -> vec3f {
           base = mood.water * (1.0 - waterMirror);
         } else {
           base = colorOf(material, pattern) * (1.0 - material.mirror);
+          // Far away the tiles are smaller than a pixel. Their average is calmer than noise.
+          if (material.kind == CHECKER && hit.object == NO_OBJECT) {
+            base = mix(base, 0.5 * (CHECKER_LIGHT + CHECKER_DARK), smoothstep(50.0, 220.0, hit.distance));
+          }
         }
         color += ray.weight * base * (mood.ambient + mood.lightColor * light * max(facing, 0.0));
         if (material.kind == LAVA) { color += ray.weight * lavaGlow(pattern); }

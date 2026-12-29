@@ -14,6 +14,8 @@ import {
   modelsOf,
   MOTIONS,
   SHAPES,
+  USUAL_FLOOR,
+  type FloorSize,
   type Mountains,
   type Scene,
   type SceneObject,
@@ -81,6 +83,11 @@ function mountainsOf(value: unknown): Mountains {
     return { picture: fields.picture };
   }
   return { seed: Math.round(numberOf(fields.seed, 'the seed of the mountains', 0, 2 ** 31)) };
+}
+
+function floorSizeOf(value: unknown): FloorSize {
+  if (value === 'endless') return value;
+  return 2 * Math.round(numberOf(value, 'the size of the floor', 2, 200) / 2);
 }
 
 function shapingOf(value: unknown): Dab[] {
@@ -154,6 +161,7 @@ export function readScene(file: unknown): Scene {
       distance: numberOf(camera.distance, 'the camera distance', 0.1, 200),
     },
     floor,
+    floorSize: floorSizeOf(fields.floorSize ?? USUAL_FLOOR),
     objects: fields.objects.map((object, i) => objectOf(object, floor, models, i)),
     sky: skyOf(fields.sky),
     land: choiceOf(fields.land ?? 'mountains', LANDS, 'the land'),
